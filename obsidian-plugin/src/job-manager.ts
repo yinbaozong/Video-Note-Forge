@@ -165,7 +165,7 @@ export class JobManager {
           ...settings,
           current_model: settings.model,
           current_vault: this.options.vaultBasePath,
-          plugin_version: "4.1.1",
+          plugin_version: "4.1.2",
           api_key_configured: hasApiKey(this.options.app),
         },
       };
@@ -201,7 +201,9 @@ export class JobManager {
       allow_asr: Boolean(request.allow_asr),
       can_resume: false,
       writing_style: settings.writingStyle,
-      caption_diagnostic: [request.browser_transcript?.status, request.browser_transcript?.diagnostic].filter(Boolean).join(":"),
+      caption_diagnostic: request.browser_transcript?.status === "ok"
+        ? `已读取 ${Array.isArray(request.browser_transcript.entries) ? request.browser_transcript.entries.length : 0} 段字幕（${request.browser_transcript.source === "browser:transcript-youtube-panel" ? "页面文字稿" : "YouTube 字幕"}）`
+        : [request.browser_transcript?.status, typeof request.browser_transcript?.diagnostic === "string" ? request.browser_transcript.diagnostic : ""].filter(Boolean).join(":"),
     };
     await this.options.persist(this.state);
     this.running = this.run(request).finally(() => {

@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 const extensionRoot = path.resolve(__dirname, "..");
 
-function createWorker(fetchImpl) {
+function createWorker(fetchImpl, capture) {
   let listener;
   const stored = {};
   const context = vm.createContext({
@@ -32,7 +32,7 @@ function createWorker(fetchImpl) {
       getAll: async () => [{ domain: ".youtube.com", name: "SID", path: "/", value: "test" }],
     },
     runtime: {
-      getManifest: () => ({ version: "4.1.1" }),
+      getManifest: () => ({ version: "4.1.2" }),
       id: "abcdefghijklmnopabcdefghijklmnop",
       onMessage: { addListener: (value) => { listener = value; } },
     },
@@ -43,9 +43,10 @@ function createWorker(fetchImpl) {
       },
     },
     tabs: {
-      query: async () => [{ title: "测试视频 - YouTube", url: "https://www.youtube.com/watch?v=test123" }],
+      query: async () => [{ id: capture ? 1 : undefined, title: "测试视频 - YouTube", url: "https://www.youtube.com/watch?v=test123" }],
     },
   };
+  if (capture) context.chrome.scripting = { executeScript: capture };
   context.importScripts = (filename) => {
     vm.runInContext(fs.readFileSync(path.join(extensionRoot, filename), "utf8"), context, { filename });
   };
@@ -68,6 +69,22 @@ function jsonResponse(payload, status = 200) {
     headers: { "Content-Type": "application/json" },
   });
 }
+
+test("rendered transcript goes straight to Skill payload without native download capture", async () => {
+  let submitted;
+  const worker = createWorker(async (url, options = {}) => {
+    if (url.endsWith("/active")) return jsonResponse({ status: "idle" });
+    if (url.endsWith("/health")) return jsonResponse({ status: "ok" });
+    submitted = JSON.parse(options.body);
+    return jsonResponse({ type: "accepted", status: "running" });
+  }, async options => {
+    assert.equal(options.world, "ISOLATED");
+    return [{ result: { status: "ok", video_id: "test123", source: "browser:transcript-youtube-panel", entries: [{ start: 0, text: "text" }] } }];
+  });
+  await worker.send({ type: "start_job" });
+  assert.equal(submitted.browser_transcript.source, "browser:transcript-youtube-panel");
+  assert.equal(submitted.allow_asr, false);
+});
 
 test("concurrent starts submit once and status cannot restore the previous failure", async () => {
   let release;
@@ -96,7 +113,7 @@ test("start job marks active, health, and RPC requests with the extension identi
   const worker = createWorker(async (url, options = {}) => {
     requests.push({ url, options });
     if (url.endsWith("/active")) return jsonResponse({ type: "status", status: "idle" });
-    if (url.endsWith("/health")) return jsonResponse({ status: "ok", version: "4.1.1", current_vault: "C:\\Vault" });
+    if (url.endsWith("/health")) return jsonResponse({ status: "ok", version: "4.1.2", current_vault: "C:\\Vault" });
     return jsonResponse({
       type: "accepted",
       status: "running",
@@ -112,20 +129,20 @@ test("start job marks active, health, and RPC requests with the extension identi
   for (const request of requests) {
     assert.equal(
       new Headers(request.options.headers).get("X-YouTube-Reader-Client"),
-      "abcdefghijklmnopabcdefghijklmnop@4.1.1"
+      "abcdefghijklmnopabcdefghijklmnop@4.1.2"
     );
   }
 });
 
 test("settings never report connected when the authenticated RPC is rejected", async () => {
   const worker = createWorker(async (url) => {
-    if (url.endsWith("/health")) return jsonResponse({ status: "ok", version: "4.1.1" });
+    if (url.endsWith("/health")) return jsonResponse({ status: "ok", version: "4.1.2" });
     return jsonResponse({
       type: "error",
       status: "error",
       code: "EXTENSION_CLIENT_REJECTED",
       message: "Chrome 扩展请求未通过本地连接校验。",
-      plugin_version: "4.1.1",
+      plugin_version: "4.1.2",
     }, 403);
   });
 

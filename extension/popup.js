@@ -100,6 +100,7 @@ function render(state) {
   if (state.output_dir) taskLines.push("预计保存位置：" + state.output_dir);
   if (state.draft_path && state.status === "error") taskLines.push("已保留正文草稿：" + state.draft_path);
   if (state.allow_asr && running) taskLines.push("字幕方式：ASR 语音识别（需要下载音频）");
+  if (state.caption_diagnostic?.startsWith("已读取")) taskLines.push(state.caption_diagnostic);
   taskInfo.hidden = taskLines.length === 0;
   taskInfo.textContent = taskLines.join("\n");
   resultNode.hidden = !state.note_path;

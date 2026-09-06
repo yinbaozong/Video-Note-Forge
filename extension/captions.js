@@ -98,4 +98,41 @@ async function collectPageCaptions(expectedId) {
     entry_count: document.querySelectorAll("ytd-transcript-segment-renderer").length };
 }
 
-if (typeof module !== "undefined") module.exports = { collectPageCaptions };
+// Run in ISOLATED world: Chrome exposes closed shadow roots to extension scripts.
+function collectRenderedCaptions(expectedId) {
+  const url = new URL(location.href);
+  if (url.searchParams.get("v") !== expectedId) return { status: "video_mismatch" };
+  if (document.querySelector("#movie_player.ad-showing")) return { status: "ad_playing" };
+  const duration = Number(document.querySelector("video")?.duration);
+  if (!Number.isFinite(duration) || duration <= 0) return { status: "player_not_ready" };
+  for (const host of document.querySelectorAll("youtube-translator")) {
+    const root = host.shadowRoot || globalThis.chrome?.dom?.openOrClosedShadowRoot?.(host);
+    if (!root || root.querySelector(".In.loading")) continue;
+    // Tables are inspected independently so alternate languages are never merged.
+    for (const table of root.querySelectorAll(".Translation .Table")) {
+      const entries = [];
+      let invalid = false;
+      for (const startNode of table.querySelectorAll(".Start")) {
+        const link = startNode.querySelector("a");
+        const textNode = startNode.nextElementSibling;
+        if (!link || !textNode?.classList.contains("RowText")) { invalid = true; break; }
+        const target = new URL(link.href, location.href);
+        if (target.hostname !== url.hostname || target.searchParams.get("v") !== expectedId) { invalid = true; break; }
+        const timestamp = target.searchParams.get("t") || "";
+        if (!/^\d+(?:\.\d+)?s?$/.test(timestamp)) { invalid = true; break; }
+        const start = Number(timestamp.replace(/s$/, ""));
+        const text = textNode.textContent?.trim();
+        if (text && start <= duration + 2) entries.push({ start, text });
+      }
+      const unique = [...new Map(entries.map(entry => [JSON.stringify(entry), entry])).values()].sort((a, b) => a.start - b.start);
+      if (invalid || unique.length < 3 || unique[0].start > 90 || unique.at(-1).start < duration * .7) continue;
+      return { status: "ok", video_id: expectedId, source: "browser:transcript-youtube-panel", language: "und",
+        metadata: { id: expectedId, title: document.title.replace(/^\(\d+\)\s*/, "").replace(/ - YouTube$/, ""), duration,
+          webpage_url: `https://www.youtube.com/watch?v=${expectedId}`, thumbnail: `https://i.ytimg.com/vi/${expectedId}/hqdefault.jpg` },
+        entries: unique, diagnostic: { branch: "closed-shadow-panel", count: unique.length, first: unique[0].start, last: unique.at(-1).start } };
+    }
+  }
+  return { status: "panel_unavailable", video_id: expectedId };
+}
+
+if (typeof module !== "undefined") module.exports = { collectPageCaptions, collectRenderedCaptions };
