@@ -55,6 +55,21 @@ async function collectPageCaptions(expectedId) {
     });
     return finish(entries, "und", "browser:youtube-transcript");
   }
+  function translatorModelTranscript() {
+    for (const translator of document.querySelectorAll("youtube-translator")) {
+      if (translator.videoId !== expectedId || !Array.isArray(translator.translationText)) continue;
+      const entries = translator.translationText.map(item => ({
+        start: Number(item?.start),
+        end: Number.isFinite(Number(item?.end)) ? Number(item.end) : undefined,
+        text: String(item?.text || "").trim(),
+      }));
+      const ready = finish(entries, String(translator.currentLanguage || "und"), "browser:transcript-youtube-model");
+      if (ready) return ready;
+    }
+    return null;
+  }
+  const translatorModel = translatorModelTranscript();
+  if (translatorModel) return translatorModel;
   const existing = panelTranscript();
   if (existing) return existing;
   let tracks = response.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
@@ -86,6 +101,8 @@ async function collectPageCaptions(expectedId) {
   document.querySelector("ytd-watch-metadata #description-inline-expander #expand")?.click();
   let clicked = false;
   while (Date.now() < deadline && currentId() === expectedId) {
+    const translatorReady = translatorModelTranscript();
+    if (translatorReady) return translatorReady;
     if (!clicked) {
       const button = document.querySelector("ytd-video-description-transcript-section-renderer button");
       if (button) { button.click(); clicked = true; }
@@ -105,14 +122,21 @@ function collectRenderedCaptions(expectedId) {
   if (document.querySelector("#movie_player.ad-showing")) return { status: "ad_playing" };
   const duration = Number(document.querySelector("video")?.duration);
   if (!Number.isFinite(duration) || duration <= 0) return { status: "player_not_ready" };
-  for (const host of document.querySelectorAll("youtube-translator")) {
+  const hosts = [...document.querySelectorAll("youtube-translator")];
+  let readableRoots = 0;
+  let tables = 0;
+  let rows = 0;
+  for (const host of hosts) {
     const root = host.shadowRoot || globalThis.chrome?.dom?.openOrClosedShadowRoot?.(host);
     if (!root || root.querySelector(".In.loading")) continue;
+    readableRoots++;
     // Tables are inspected independently so alternate languages are never merged.
     for (const table of root.querySelectorAll(".Translation .Table")) {
+      tables++;
       const entries = [];
       let invalid = false;
       for (const startNode of table.querySelectorAll(".Start")) {
+        rows++;
         const link = startNode.querySelector("a");
         const textNode = startNode.nextElementSibling;
         if (!link || !textNode?.classList.contains("RowText")) { invalid = true; break; }
@@ -132,7 +156,8 @@ function collectRenderedCaptions(expectedId) {
         entries: unique, diagnostic: { branch: "closed-shadow-panel", count: unique.length, first: unique[0].start, last: unique.at(-1).start } };
     }
   }
-  return { status: "panel_unavailable", video_id: expectedId };
+  return { status: "panel_unavailable", video_id: expectedId,
+    diagnostic: { branch: "closed-shadow-panel", hosts: hosts.length, readable_roots: readableRoots, tables, rows } };
 }
 
 if (typeof module !== "undefined") module.exports = { collectPageCaptions, collectRenderedCaptions };

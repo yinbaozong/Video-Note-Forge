@@ -32,7 +32,7 @@ function createWorker(fetchImpl, capture) {
       getAll: async () => [{ domain: ".youtube.com", name: "SID", path: "/", value: "test" }],
     },
     runtime: {
-      getManifest: () => ({ version: "4.1.2" }),
+      getManifest: () => ({ version: "4.1.3" }),
       id: "abcdefghijklmnopabcdefghijklmnop",
       onMessage: { addListener: (value) => { listener = value; } },
     },
@@ -86,6 +86,25 @@ test("rendered transcript goes straight to Skill payload without native download
   assert.equal(submitted.allow_asr, false);
 });
 
+test("failed capture keeps both rendered-panel and native diagnostics", async () => {
+  let submitted;
+  let captureCall = 0;
+  const worker = createWorker(async (url, options = {}) => {
+    if (url.endsWith("/active")) return jsonResponse({ status: "idle" });
+    if (url.endsWith("/health")) return jsonResponse({ status: "ok" });
+    submitted = JSON.parse(options.body);
+    return jsonResponse({ type: "accepted", status: "running" });
+  }, async () => [{ result: captureCall++ === 0
+    ? { status: "panel_unavailable", diagnostic: { hosts: 1, readable_roots: 0 } }
+    : { status: "transcript_incomplete", diagnostic: "caption_http_200", entry_count: 4 } }]);
+
+  await worker.send({ type: "start_job" });
+  assert.deepEqual(submitted.browser_transcript.diagnostics, {
+    rendered: { status: "panel_unavailable", diagnostic: { hosts: 1, readable_roots: 0 } },
+    native: { status: "transcript_incomplete", diagnostic: "caption_http_200", entry_count: 4 },
+  });
+});
+
 test("concurrent starts submit once and status cannot restore the previous failure", async () => {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
@@ -113,7 +132,7 @@ test("start job marks active, health, and RPC requests with the extension identi
   const worker = createWorker(async (url, options = {}) => {
     requests.push({ url, options });
     if (url.endsWith("/active")) return jsonResponse({ type: "status", status: "idle" });
-    if (url.endsWith("/health")) return jsonResponse({ status: "ok", version: "4.1.2", current_vault: "C:\\Vault" });
+    if (url.endsWith("/health")) return jsonResponse({ status: "ok", version: "4.1.3", current_vault: "C:\\Vault" });
     return jsonResponse({
       type: "accepted",
       status: "running",
@@ -129,20 +148,20 @@ test("start job marks active, health, and RPC requests with the extension identi
   for (const request of requests) {
     assert.equal(
       new Headers(request.options.headers).get("X-YouTube-Reader-Client"),
-      "abcdefghijklmnopabcdefghijklmnop@4.1.2"
+      "abcdefghijklmnopabcdefghijklmnop@4.1.3"
     );
   }
 });
 
 test("settings never report connected when the authenticated RPC is rejected", async () => {
   const worker = createWorker(async (url) => {
-    if (url.endsWith("/health")) return jsonResponse({ status: "ok", version: "4.1.2" });
+    if (url.endsWith("/health")) return jsonResponse({ status: "ok", version: "4.1.3" });
     return jsonResponse({
       type: "error",
       status: "error",
       code: "EXTENSION_CLIENT_REJECTED",
       message: "Chrome 扩展请求未通过本地连接校验。",
-      plugin_version: "4.1.2",
+      plugin_version: "4.1.3",
     }, 403);
   });
 

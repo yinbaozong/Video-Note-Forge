@@ -18,7 +18,7 @@ import {
 import { saveYouTubeCookies, type BrowserCookie } from "./cookies";
 import { mapPipelineFailure } from "./errors";
 import { requestChatJson } from "./model-client";
-import { bindTranscript, frontmatterValue, resolveInsideVault, sanitizeNoteFilename, splitFrontmatter, updateFrontmatter } from "./note-utils";
+import { bindTranscript, frontmatterValue, insertCoverAfterSummary, resolveInsideVault, sanitizeNoteFilename, splitFrontmatter, updateFrontmatter } from "./note-utils";
 import { PythonScriptRunner, timeoutErrorForScript, type ScriptRunResult } from "./process-runner";
 import { planningPrompt, repairPrompt, writingPrompt } from "./prompts";
 import { getApiKey, type YouTubeReaderSettings } from "./settings";
@@ -165,7 +165,7 @@ export class JobManager {
           ...settings,
           current_model: settings.model,
           current_vault: this.options.vaultBasePath,
-          plugin_version: "4.1.2",
+          plugin_version: "4.1.3",
           api_key_configured: hasApiKey(this.options.app),
         },
       };
@@ -202,7 +202,7 @@ export class JobManager {
       can_resume: false,
       writing_style: settings.writingStyle,
       caption_diagnostic: request.browser_transcript?.status === "ok"
-        ? `已读取 ${Array.isArray(request.browser_transcript.entries) ? request.browser_transcript.entries.length : 0} 段字幕（${request.browser_transcript.source === "browser:transcript-youtube-panel" ? "页面文字稿" : "YouTube 字幕"}）`
+        ? `已读取 ${Array.isArray(request.browser_transcript.entries) ? request.browser_transcript.entries.length : 0} 段字幕（${String(request.browser_transcript.source || "").startsWith("browser:transcript-youtube") ? "页面文字稿" : "YouTube 字幕"}）`
         : [request.browser_transcript?.status, typeof request.browser_transcript?.diagnostic === "string" ? request.browser_transcript.diagnostic : ""].filter(Boolean).join(":"),
     };
     await this.options.persist(this.state);
@@ -369,7 +369,11 @@ export class JobManager {
       finalTarget = resolveInsideVault(this.options.vaultBasePath, `${settings.outputFolder}/${safeFilename}`);
       priorFinal = await readIfExists(finalTarget);
       stagingNote = path.join(stagingDir, safeFilename);
-      const finalSource = composeNote(draftSource, bindTranscript(writing.body, srtPath), {
+      const finalBody = insertCoverAfterSummary(
+        bindTranscript(writing.body, srtPath),
+        frontmatterValue(draftSource, "cover"),
+      );
+      const finalSource = composeNote(draftSource, finalBody, {
         title: safeFilename.replace(/\.md$/i, ""),
         skill_version: skillVersion,
         quality_profile_version: "1",
@@ -401,7 +405,11 @@ export class JobManager {
           signal, timeoutMs: settings.writingStyle === "detailed" ? 240_000 : 180_000,
         }));
         const current = await fs.readFile(stagingNote, "utf8");
-        await fs.writeFile(stagingNote, composeNote(current, bindTranscript(repaired.body, srtPath), {}), "utf8");
+        const repairedBody = insertCoverAfterSummary(
+          bindTranscript(repaired.body, srtPath),
+          frontmatterValue(current, "cover"),
+        );
+        await fs.writeFile(stagingNote, composeNote(current, repairedBody, {}), "utf8");
         await fs.writeFile(checkpointPath, JSON.stringify({ manifest: manifestPath, version: skillVersion, model: settings.model, style_fingerprint: styleFingerprint, writing: repaired }), "utf8");
         validation = await this.validate(settings, stagingNote, signal);
       }

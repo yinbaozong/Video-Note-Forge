@@ -294,17 +294,31 @@ async function startJobUnlocked(options = {}) {
       await updateState({ message: "正在读取当前 YouTube 页面的完整字幕（最多 15 秒）。" });
       try {
         const id = new URL(url).searchParams.get("v") || new URL(url).pathname.split("/")[2];
+        let renderedTranscript;
         try {
           const rendered = await chrome.scripting.executeScript({
             target: { tabId: tab.id }, world: "ISOLATED", func: collectRenderedCaptions, args: [id],
           });
-          browserTranscript = rendered[0]?.result;
-        } catch { browserTranscript = { status: "panel_capture_failed" }; }
+          renderedTranscript = rendered[0]?.result;
+          browserTranscript = renderedTranscript;
+        } catch (error) {
+          renderedTranscript = { status: "panel_capture_failed", diagnostic: String(error?.message || error) };
+          browserTranscript = renderedTranscript;
+        }
         if (browserTranscript?.status !== "ok") {
           const captured = await chrome.scripting.executeScript({
             target: { tabId: tab.id }, world: "MAIN", func: collectPageCaptions, args: [id],
           });
           browserTranscript = captured[0]?.result;
+          if (browserTranscript?.status !== "ok") {
+            browserTranscript = {
+              ...browserTranscript,
+              diagnostics: {
+                rendered: renderedTranscript,
+                native: captured[0]?.result,
+              },
+            };
+          }
         }
       } catch { browserTranscript = { status: "capture_failed" }; }
     }
@@ -319,7 +333,7 @@ async function startJobUnlocked(options = {}) {
     if (browserTranscript) {
       payload.browser_transcript = browserTranscript;
       await updateState({ caption_diagnostic: browserTranscript.status === "ok"
-        ? `已读取 ${browserTranscript.entries?.length || 0} 段字幕（${browserTranscript.source === "browser:transcript-youtube-panel" ? "页面文字稿" : "YouTube 字幕"}）`
+        ? `已读取 ${browserTranscript.entries?.length || 0} 段字幕（${browserTranscript.source?.startsWith("browser:transcript-youtube") ? "页面文字稿" : "YouTube 字幕"}）`
         : [browserTranscript.status, typeof browserTranscript.diagnostic === "string" ? browserTranscript.diagnostic : ""].filter(Boolean).join(":") });
     }
     if (state.request_id !== requestId || state.status !== "running") return state;

@@ -55,6 +55,7 @@ export function writingPrompt(
       "你是严谨的中文学习笔记作者。只返回严格 JSON：{\"filename\":\"中文标题 - English Title.md\",\"topic\":\"简短中文主题\",\"body\":\"...\"}。",
       "正文完全由字幕支撑，截图只作为对应段落的视觉证据；不确定内容标记“待确认”。",
       "正文以中文为主，禁止顶层 # 标题，必须从 ## 一句话摘要开始。",
+      "专业术语首次出现必须写成“中文术语（English Full Name, ABBR）”；无公认缩写时可省略 ABBR，但不能省略英文全称。",
     ].join("\n"),
     user: [
       "根据字幕、文章计划和真实截图清单生成可长期复习的完整笔记。",
@@ -62,6 +63,8 @@ export function writingPrompt(
       "在对应论述附近使用清单给出的 obsidian_embed，并在图片前后写中文解释；不得使用未列出的图片。",
       "不要输出 YAML，YAML 将由插件安全保留和更新。不要粘贴完整字幕。",
       "原始字幕章节的链接由程序填入，不要猜测文件路径。图片说明放在每张图片之后。",
+      "专业术语表固定使用“中文术语｜English Full Name｜中文解释”三列；英文全称不能只写缩写，中文解释需说明视频语境中的含义和作用。",
+      "不要插入封面图；若素材含封面，程序会将它固定放在一句话摘要下方。",
       ...preferenceLines(preferences),
       "\n笔记契约：\n",
       contract,
@@ -83,7 +86,7 @@ export function repairPrompt(
   preferences: WritingPreferences,
 ): { system: string; user: string } {
   return {
-    system: "你只修正现有中文学习笔记的校验问题。返回严格 JSON {\"filename\":\"...\",\"topic\":\"简短中文主题\",\"body\":\"...\"}，不得输出 YAML。",
+    system: "你只修正现有中文学习笔记的校验问题。返回严格 JSON {\"filename\":\"...\",\"topic\":\"简短中文主题\",\"body\":\"...\"}，不得输出 YAML。专业术语首次出现必须包含英文全称，术语表必须同时包含英文全称和中文语境解释。",
     user: [
       `文件名保持为：${filename}`,
       "只进行一次有针对性的修正，不删除原有有效知识，不重新提取素材。",

@@ -232,12 +232,28 @@ segment-2.ts
 
 
 class QualityGateV31Tests(unittest.TestCase):
+    def test_terminology_requires_english_full_name_and_chinese_explanation(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            vault = Path(raw)
+            note = vault / "术语测试.md"
+            note.write_text(
+                "---\nskill_version: 4.1.3\nquality_profile_version: 1\nduration: 00:01:00\n---\n\n"
+                "## 一句话摘要\n\n摘要。\n\n## 核心知识点速览\n\n要点。\n\n"
+                "## 详细内容总结\n\n### 内容\n\n" + "这是完整的中文内容。" * 100 + "\n\n"
+                "## 重点难点解析\n\n重点。\n\n## 可视化总结\n\n总结。\n\n"
+                "## 学习图谱\n\n图谱。\n\n## 行动建议-举一反三\n\n建议。\n\n"
+                "## 专业术语表\n\n| 术语 | 英文全称 | 中文说明 |\n|---|---|---|\n| 逆运动学 | | 由末端目标反推关节参数。 |\n\n"
+                "## 原始字幕 Transcript\n\n[[missing.srt]]\n",
+                encoding="utf-8",
+            )
+            codes = {item["code"] for item in validate(note, vault)}
+        self.assertIn("TERM_ENGLISH_FULL_NAME_MISSING", codes)
     def test_shallow_detailed_summary_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             vault = Path(raw)
             note = vault / "中文标题 - English Title.md"
             note.write_text(
-                "---\nskill_version: 4.1.2\nquality_profile_version: 1\nduration: 00:20:00\n---\n\n"
+                "---\nskill_version: 4.1.3\nquality_profile_version: 1\nduration: 00:20:00\n---\n\n"
                 "## 一句话摘要\n\n这是摘要。\n\n"
                 "## 核心知识点速览\n\n- 知识点。\n\n"
                 "## 详细内容总结\n\n### 第一部分\n\n内容很少。\n\n"
@@ -258,7 +274,7 @@ class ChromeObsidianContractTests(unittest.TestCase):
     def test_extension_targets_obsidian_plugin_without_native_messaging(self) -> None:
         manifest = json.loads((ROOT / "extension" / "manifest.json").read_text(encoding="utf-8"))
         worker = (ROOT / "extension" / "service_worker.js").read_text(encoding="utf-8")
-        self.assertEqual(manifest["version"], "4.1.2")
+        self.assertEqual(manifest["version"], "4.1.3")
         self.assertNotIn("nativeMessaging", manifest["permissions"])
         self.assertIn("cookies", manifest["permissions"])
         self.assertIn("http://127.0.0.1:32191/*", manifest["host_permissions"])
@@ -336,7 +352,7 @@ class ChromeObsidianContractTests(unittest.TestCase):
             for path in (ROOT / "obsidian-plugin" / "src").glob("*.ts")
         )
         self.assertEqual(manifest["id"], "youtube-note-reader")
-        self.assertEqual(manifest["version"], "4.1.2")
+        self.assertEqual(manifest["version"], "4.1.3")
         self.assertNotIn("youtube_reader_host", sources)
         self.assertNotIn("opencode run", sources.lower())
         http_server = (ROOT / "obsidian-plugin" / "src" / "http-server.ts").read_text(encoding="utf-8")

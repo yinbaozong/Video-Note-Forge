@@ -21,10 +21,10 @@ test("new task state clears ASR and previous output fields", () => {
 
 test("client identity binds every local request to the running extension version", () => {
   assert.equal(
-    buildClientIdentity("abcdefghijklmnopabcdefghijklmnop", "4.1.2"),
-    "abcdefghijklmnopabcdefghijklmnop@4.1.2"
+    buildClientIdentity("abcdefghijklmnopabcdefghijklmnop", "4.1.3"),
+    "abcdefghijklmnopabcdefghijklmnop@4.1.3"
   );
-  assert.throws(() => buildClientIdentity("", "4.1.2"), /扩展 ID/);
+  assert.throws(() => buildClientIdentity("", "4.1.3"), /扩展 ID/);
 });
 
 test("start payload excludes Chrome-side model and vault configuration", () => {
@@ -82,27 +82,27 @@ test("backend resume flag survives status updates", () => {
 test("plugin settings prefer RPC values and fall back to health", () => {
   assert.deepEqual(
     normalizePluginSettings(
-      { status: "ok", model: "health/model", default_vault: "C:\\Vault", version: "4.1.2" },
+      { status: "ok", model: "health/model", default_vault: "C:\\Vault", version: "4.1.3" },
       { type: "settings", current_model: "rpc/model", api_key_configured: true }
     ),
     {
       connected: true,
       model: "rpc/model",
       vault: "C:\\Vault",
-      plugin_version: "4.1.2",
+      plugin_version: "4.1.3",
       api_key_configured: true
     }
   );
   assert.deepEqual(
     normalizePluginSettings(
-      { status: "ok", version: "4.1.2" },
+      { status: "ok", version: "4.1.3" },
       { type: "settings", settings: { model: "nested/model", vault: "D:\\Notes" } }
     ),
     {
       connected: true,
       model: "nested/model",
       vault: "D:\\Notes",
-      plugin_version: "4.1.2",
+      plugin_version: "4.1.3",
       api_key_configured: false
     }
   );
@@ -110,12 +110,12 @@ test("plugin settings prefer RPC values and fall back to health", () => {
 
 test("health alone never reports a green connection without a successful settings RPC", () => {
   assert.deepEqual(
-    normalizePluginSettings({ status: "ok", version: "4.1.2" }, {}),
+    normalizePluginSettings({ status: "ok", version: "4.1.3" }, {}),
     {
       connected: false,
       model: "未配置",
       vault: "未配置",
-      plugin_version: "4.1.2",
+      plugin_version: "4.1.3",
       api_key_configured: false
     }
   );

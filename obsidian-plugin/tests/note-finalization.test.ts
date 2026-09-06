@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bindTranscript } from "../src/note-utils";
+import { bindTranscript, insertCoverAfterSummary } from "../src/note-utils";
 import { mapPipelineFailure } from "../src/errors";
 
 test("SRT binding replaces invented paths and preserves other content", () => {
@@ -18,4 +18,16 @@ test("validation diagnostics reach the popup instead of a bare error code", () =
   ] });
   assert.match(mapped.message, /需要 900 字/);
   assert.equal(mapped.can_retry_asr, false);
+});
+
+test("cover is inserted once below the one-line summary when available", () => {
+  const body = "## 一句话摘要\n\n这是摘要。\n\n## 核心知识点速览\n\n- 要点\n";
+  const next = insertCoverAfterSummary(body, "YouTube video/assets/demo/cover.jpg");
+  assert.match(next, /这是摘要。\n\n!\[\[YouTube video\/assets\/demo\/cover\.jpg\|cover\]\]\n\n## 核心知识点速览/);
+  assert.equal(insertCoverAfterSummary(next, "YouTube video/assets/demo/cover.jpg"), next);
+});
+
+test("missing cover leaves the body unchanged", () => {
+  const body = "## 一句话摘要\n\n这是摘要。\n\n## 核心知识点速览\n";
+  assert.equal(insertCoverAfterSummary(body, ""), body);
 });

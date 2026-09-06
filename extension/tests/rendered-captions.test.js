@@ -40,3 +40,36 @@ test("rejects partial or loading panels", () => {
 test("missing closed root API leaves native fallback available", () => {
   assert.equal(capture({ support: false }).status, "panel_unavailable");
 });
+
+test("reads the loaded Transcript YouTube model in the main world", async () => {
+  let nowCalls = 0;
+  class TestDate extends Date {
+    static now() { return nowCalls++ === 0 ? 0 : 20000; }
+  }
+  const response = {
+    videoDetails: { videoId: "mD2Kl9kslBs", title: "Robot hand", lengthSeconds: "100", author: "RLWRLD" },
+  };
+  const translator = {
+    videoId: "mD2Kl9kslBs",
+    currentLanguage: "en",
+    translationText: [
+      { start: 0, text: "First sentence" },
+      { start: 45, text: "Middle sentence" },
+      { start: 95, text: "Last sentence" },
+    ],
+  };
+  const player = { getPlayerResponse: () => response };
+  const context = vm.createContext({
+    AbortSignal, Date: TestDate, URL, fetch, location: { href: "https://www.youtube.com/watch?v=mD2Kl9kslBs", pathname: "/watch" },
+    window: { ytInitialPlayerResponse: response },
+    document: {
+      querySelector: selector => selector === "#movie_player" ? player : null,
+      querySelectorAll: selector => selector === "youtube-translator" ? [translator] : [],
+    },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../captions.js"), "utf8"), context);
+  const result = await vm.runInContext('collectPageCaptions("mD2Kl9kslBs")', context);
+  assert.equal(result.status, "ok");
+  assert.equal(result.source, "browser:transcript-youtube-model");
+  assert.equal(result.entries.length, 3);
+});

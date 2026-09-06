@@ -2,7 +2,13 @@
 
 把 YouTube、Bilibili 等长视频整理成适合 Obsidian 长期学习的中文笔记，并保留 SRT、封面和与正文对应的关键截图。
 
-当前版本：`4.1.2`
+当前版本：`4.1.3`
+
+### 4.1.3 已加载字幕与写作格式修复
+
+阅读器会在 YouTube 页面主环境中直接读取 Transcript YouTube 已加载的 `translationText` 完整数据，并校验视频 ID、起止时间和覆盖范围。封闭界面读取与 YouTube 原生字幕继续作为后备；采集失败时保留各分支诊断，避免只显示笼统的“没有字幕”。
+
+专业术语首次出现统一为“中文术语（English Full Name, ABBR）”，术语表保留英文全称和中文语境解释。成功提取的封面由程序固定插在“一句话摘要”之后；没有封面时不生成占位内容。
 
 ### 4.1.2 读取已显示的第三方文字稿
 
@@ -79,8 +85,8 @@ Chrome 当前视频页
 
 | 方式 | 发布包 | 适合人群 | 依赖 |
 | --- | --- | --- | --- |
-| 完整阅读器 | `youtube-reader-chrome-obsidian-v4.1.2.zip` | 追求稳定的一键操作 | Chrome、Obsidian、Python、FFmpeg、Node.js、模型 API Key |
-| 仅 Skill | `youtube-transcript-skill-v4.1.2.zip` | 已经使用 OpenCode，愿意自行调用命令 | OpenCode、Python、FFmpeg、Node.js |
+| 完整阅读器 | `youtube-reader-chrome-obsidian-v4.1.3.zip` | 追求稳定的一键操作 | Chrome、Obsidian、Python、FFmpeg、Node.js、模型 API Key |
+| 仅 Skill | `youtube-transcript-skill-v4.1.3.zip` | 已经使用 OpenCode，愿意自行调用命令 | OpenCode、Python、FFmpeg、Node.js |
 
 朋友使用完整阅读器时不需要安装 OpenCode，但需要使用自己的模型 API Key。
 

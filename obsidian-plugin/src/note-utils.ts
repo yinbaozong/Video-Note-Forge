@@ -77,3 +77,19 @@ export function bindTranscript(body: string, transcriptPath: string): string {
   const pattern = /^## 原始字幕 Transcript\s*\n[\s\S]*?(?=^## |$(?![\s\S]))/m;
   return pattern.test(body) ? body.replace(pattern, () => section) : `${body.trim()}\n\n${section}`;
 }
+
+export function insertCoverAfterSummary(body: string, coverPath: string): string {
+  const cleanPath = coverPath.trim().replace(/^!\[\[/, "").replace(/\]\]$/, "").split("|")[0].trim();
+  if (!cleanPath) return body;
+  const existing = new RegExp(`!\\[\\[${escapeRegExp(cleanPath)}(?:\\|[^\\]]*)?\\]\\]`);
+  if (existing.test(body)) return body;
+
+  const summary = /^## 一句话摘要\s*$/m.exec(body);
+  if (!summary) return body;
+  const afterSummary = summary.index + summary[0].length;
+  const nextHeading = /^##\s+/m.exec(body.slice(afterSummary));
+  const insertAt = nextHeading ? afterSummary + nextHeading.index : body.length;
+  const before = body.slice(0, insertAt).trimEnd();
+  const after = body.slice(insertAt).trimStart();
+  return `${before}\n\n![[${cleanPath}|cover]]${after ? `\n\n${after}` : "\n"}`;
+}

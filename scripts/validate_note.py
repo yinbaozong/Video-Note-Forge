@@ -103,6 +103,35 @@ def detailed_chapters(details: str) -> list[tuple[str, str]]:
     return chapters
 
 
+def terminology_errors(terms: str) -> list[dict[str, str]]:
+    rows: list[list[str]] = []
+    for line in terms.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("|") or not stripped.endswith("|"):
+            continue
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if len(cells) >= 3:
+            rows.append(cells[:3])
+    if not rows:
+        return [{"code": "TERM_TABLE_MISSING", "message": "专业术语表必须使用“中文术语｜English Full Name｜中文解释”三列表格。"}]
+
+    data_rows = [row for row in rows[1:] if not all(re.fullmatch(r":?-{3,}:?", cell) for cell in row)]
+    errors: list[dict[str, str]] = []
+    for chinese_term, english_name, chinese_explanation in data_rows:
+        abbreviation_only = bool(re.fullmatch(r"[A-Z0-9][A-Z0-9+./-]{1,11}", english_name))
+        if not re.search(r"[A-Za-z]", english_name) or abbreviation_only:
+            errors.append({
+                "code": "TERM_ENGLISH_FULL_NAME_MISSING",
+                "message": f"术语“{chinese_term or '未命名'}”必须填写英文全称，不能留空或只写缩写。",
+            })
+        if not re.search(r"[\u3400-\u9fff]", chinese_explanation):
+            errors.append({
+                "code": "TERM_CHINESE_EXPLANATION_MISSING",
+                "message": f"术语“{chinese_term or english_name or '未命名'}”缺少中文语境解释。",
+            })
+    return errors
+
+
 def embedded_images(details: str) -> list[tuple[str, int]]:
     """Return Obsidian wiki embeds and standard Markdown image targets."""
     found: list[tuple[int, str, int]] = []
@@ -195,6 +224,7 @@ def validate(note: Path, vault: Path) -> list[dict[str, str]]:
     for name in FORBIDDEN_FINAL_SECTIONS:
         if re.search(rf"^## {re.escape(name)}\s*$", body, flags=re.MULTILINE):
             errors.append({"code": "SCAFFOLD_SECTION_PRESENT", "message": f"终稿必须删除脚手架章节：{name}。"})
+    errors.extend(terminology_errors(section_body(body, "专业术语表")))
     details = section_body(body, "详细内容总结")
     for unsafe_target in unsafe_markdown_image_targets(details):
         errors.append(
