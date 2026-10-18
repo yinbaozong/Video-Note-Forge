@@ -115,17 +115,20 @@ async function collectPageCaptions(expectedId) {
     entry_count: document.querySelectorAll("ytd-transcript-segment-renderer").length };
 }
 
-// Run in ISOLATED world: Chrome exposes closed shadow roots to extension scripts.
+// Transcript YouTube 1.0.8 used a closed custom element; 1.0.10 uses an open div.
+// Run in ISOLATED world so both versions can be read without accessing React state.
 function collectRenderedCaptions(expectedId) {
   const url = new URL(location.href);
   if (url.searchParams.get("v") !== expectedId) return { status: "video_mismatch" };
   if (document.querySelector("#movie_player.ad-showing")) return { status: "ad_playing" };
   const duration = Number(document.querySelector("video")?.duration);
   if (!Number.isFinite(duration) || duration <= 0) return { status: "player_not_ready" };
-  const hosts = [...document.querySelectorAll("youtube-translator")];
+  const hosts = [...document.querySelectorAll("youtube-translator, #transcript-youtube-root")];
   let readableRoots = 0;
   let tables = 0;
   let rows = 0;
+  let invalidTables = 0;
+  let incompleteTables = 0;
   for (const host of hosts) {
     const root = host.shadowRoot || globalThis.chrome?.dom?.openOrClosedShadowRoot?.(host);
     if (!root || root.querySelector(".In.loading")) continue;
@@ -149,15 +152,20 @@ function collectRenderedCaptions(expectedId) {
         if (text && start <= duration + 2) entries.push({ start, text });
       }
       const unique = [...new Map(entries.map(entry => [JSON.stringify(entry), entry])).values()].sort((a, b) => a.start - b.start);
-      if (invalid || unique.length < 3 || unique[0].start > 90 || unique.at(-1).start < duration * .7) continue;
+      if (invalid) { invalidTables++; continue; }
+      if (unique.length < 3 || unique[0].start > 90 || unique.at(-1).start < duration * .7) {
+        incompleteTables++;
+        continue;
+      }
       return { status: "ok", video_id: expectedId, source: "browser:transcript-youtube-panel", language: "und",
         metadata: { id: expectedId, title: document.title.replace(/^\(\d+\)\s*/, "").replace(/ - YouTube$/, ""), duration,
           webpage_url: `https://www.youtube.com/watch?v=${expectedId}`, thumbnail: `https://i.ytimg.com/vi/${expectedId}/hqdefault.jpg` },
-        entries: unique, diagnostic: { branch: "closed-shadow-panel", count: unique.length, first: unique[0].start, last: unique.at(-1).start } };
+        entries: unique, diagnostic: { branch: host.shadowRoot ? "open-shadow-panel" : "closed-shadow-panel", count: unique.length, first: unique[0].start, last: unique.at(-1).start } };
     }
   }
   return { status: "panel_unavailable", video_id: expectedId,
-    diagnostic: { branch: "closed-shadow-panel", hosts: hosts.length, readable_roots: readableRoots, tables, rows } };
+    diagnostic: { branch: "shadow-panel", hosts: hosts.length, readable_roots: readableRoots, tables, rows,
+      invalid_tables: invalidTables, incomplete_tables: incompleteTables } };
 }
 
 if (typeof module !== "undefined") module.exports = { collectPageCaptions, collectRenderedCaptions };

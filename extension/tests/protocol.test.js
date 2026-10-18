@@ -8,6 +8,7 @@ const {
   isConnectionError,
   normalizePluginSettings,
   shouldOfferAsr,
+  shouldOfferResume,
   statusPatch
 } = require("../protocol.js");
 
@@ -21,10 +22,10 @@ test("new task state clears ASR and previous output fields", () => {
 
 test("client identity binds every local request to the running extension version", () => {
   assert.equal(
-    buildClientIdentity("abcdefghijklmnopabcdefghijklmnop", "4.1.3"),
-    "abcdefghijklmnopabcdefghijklmnop@4.1.3"
+    buildClientIdentity("abcdefghijklmnopabcdefghijklmnop", "4.1.5"),
+    "abcdefghijklmnopabcdefghijklmnop@4.1.5"
   );
-  assert.throws(() => buildClientIdentity("", "4.1.3"), /扩展 ID/);
+  assert.throws(() => buildClientIdentity("", "4.1.5"), /扩展 ID/);
 });
 
 test("start payload excludes Chrome-side model and vault configuration", () => {
@@ -79,30 +80,41 @@ test("backend resume flag survives status updates", () => {
   assert.equal(next.can_resume, true);
 });
 
+test("writing timeout offers resume even when an older extension state lost the backend flag", () => {
+  assert.equal(shouldOfferResume({
+    status: "error",
+    stage: "writing",
+    code: "MODEL_TIMEOUT",
+    video_url: "https://www.youtube.com/watch?v=test123",
+    can_resume: false
+  }), true);
+  assert.equal(shouldOfferResume({ status: "error", stage: "writing", code: "MODEL_TIMEOUT" }), false);
+});
+
 test("plugin settings prefer RPC values and fall back to health", () => {
   assert.deepEqual(
     normalizePluginSettings(
-      { status: "ok", model: "health/model", default_vault: "C:\\Vault", version: "4.1.3" },
+      { status: "ok", model: "health/model", default_vault: "C:\\Vault", version: "4.1.5" },
       { type: "settings", current_model: "rpc/model", api_key_configured: true }
     ),
     {
       connected: true,
       model: "rpc/model",
       vault: "C:\\Vault",
-      plugin_version: "4.1.3",
+      plugin_version: "4.1.5",
       api_key_configured: true
     }
   );
   assert.deepEqual(
     normalizePluginSettings(
-      { status: "ok", version: "4.1.3" },
+      { status: "ok", version: "4.1.5" },
       { type: "settings", settings: { model: "nested/model", vault: "D:\\Notes" } }
     ),
     {
       connected: true,
       model: "nested/model",
       vault: "D:\\Notes",
-      plugin_version: "4.1.3",
+      plugin_version: "4.1.5",
       api_key_configured: false
     }
   );
@@ -110,12 +122,12 @@ test("plugin settings prefer RPC values and fall back to health", () => {
 
 test("health alone never reports a green connection without a successful settings RPC", () => {
   assert.deepEqual(
-    normalizePluginSettings({ status: "ok", version: "4.1.3" }, {}),
+    normalizePluginSettings({ status: "ok", version: "4.1.5" }, {}),
     {
       connected: false,
       model: "未配置",
       vault: "未配置",
-      plugin_version: "4.1.3",
+      plugin_version: "4.1.5",
       api_key_configured: false
     }
   );

@@ -43,6 +43,12 @@ export async function readSkillVersion(skillDirectory: string): Promise<string> 
   return (await fs.readFile(path.join(skillDirectory, "VERSION"), "utf8")).trim();
 }
 
+export function isPatchCompatibleVersion(candidate: string, current: string): boolean {
+  const left = /^(\d+)\.(\d+)\.\d+$/.exec(candidate);
+  const right = /^(\d+)\.(\d+)\.\d+$/.exec(current);
+  return Boolean(left && right && left[1] === right[1] && left[2] === right[2]);
+}
+
 export async function readNoteContract(skillDirectory: string): Promise<string> {
   return fs.readFile(path.join(skillDirectory, "references", "note-contract.md"), "utf8");
 }

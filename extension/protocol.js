@@ -16,6 +16,7 @@
     stage: "idle",
     message: "准备就绪",
     elapsed_seconds: 0,
+    stage_elapsed_seconds: 0,
     progress_percent: 0,
     note_path: "",
     draft_path: "",
@@ -31,6 +32,8 @@
     code: "",
     can_retry_asr: false,
     can_resume: false,
+    resume_from: "",
+    log_path: "",
     allow_asr: false,
     caption_diagnostic: "",
     writing_style: "standard",
@@ -85,12 +88,26 @@
     );
   }
 
+  function shouldOfferResume(state) {
+    return Boolean(
+      state
+      && state.status === "error"
+      && state.video_url
+      && (
+        state.can_resume === true
+        || state.code === "MODEL_TIMEOUT"
+        || state.code === "TASK_INTERRUPTED"
+      )
+    );
+  }
+
   function statusPatch(current, message) {
     const patch = {
       status: message.status || current.status,
       stage: message.stage || current.stage,
       message: message.message || current.message,
       elapsed_seconds: message.elapsed_seconds ?? current.elapsed_seconds,
+      stage_elapsed_seconds: message.stage_elapsed_seconds ?? current.stage_elapsed_seconds,
       progress_percent: message.progress_percent ?? current.progress_percent ?? 0,
       current: message.current ?? current.current,
       total: message.total ?? current.total
@@ -98,7 +115,7 @@
     if (message.code !== undefined) patch.code = message.code || "";
     if (message.allow_asr !== undefined) patch.allow_asr = Boolean(message.allow_asr);
     if (message.can_resume !== undefined) patch.can_resume = Boolean(message.can_resume);
-    for (const key of ["video_title", "video_url", "output_dir", "draft_path", "caption_diagnostic", "writing_style", "topic"]) {
+    for (const key of ["video_title", "video_url", "output_dir", "draft_path", "caption_diagnostic", "writing_style", "topic", "resume_from", "log_path"]) {
       if (message[key] !== undefined) patch[key] = message[key] || "";
     }
     if (message.title && !patch.video_title) patch.video_title = message.title;
@@ -161,6 +178,7 @@
     isConnectionError,
     normalizePluginSettings,
     shouldOfferAsr,
+    shouldOfferResume,
     statusPatch
   };
 });

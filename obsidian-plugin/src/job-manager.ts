@@ -7,6 +7,7 @@ import type { App } from "obsidian";
 import {
   bodyOnly,
   findReusableArtifacts,
+  isPatchCompatibleVersion,
   readFrameManifest,
   readNoteContract,
   readSkillVersion,
@@ -17,6 +18,7 @@ import {
 } from "./artifacts";
 import { saveYouTubeCookies, type BrowserCookie } from "./cookies";
 import { mapPipelineFailure } from "./errors";
+import { JobLogger, summarizeCaptionCapture } from "./job-log";
 import { requestChatJson } from "./model-client";
 import { bindTranscript, frontmatterValue, insertCoverAfterSummary, resolveInsideVault, sanitizeNoteFilename, splitFrontmatter, updateFrontmatter } from "./note-utils";
 import { PythonScriptRunner, timeoutErrorForScript, type ScriptRunResult } from "./process-runner";
@@ -26,6 +28,8 @@ import type { PipelineResult, PipelineStage, PipelineStatus } from "./types";
 
 const STANDARD_JOB_MS = 8 * 60 * 1000;
 const DETAILED_JOB_MS = 12 * 60 * 1000;
+const STANDARD_MODEL_MS = 180_000;
+const WRITING_MODEL_MS = 240_000;
 const STAGE_PERCENT: Record<string, number> = {
   credentials: 4,
   materials: 12,
@@ -71,6 +75,9 @@ export interface JobState {
   writing_style?: string;
   generated_at?: string;
   caption_diagnostic?: string;
+  resume_from?: string;
+  log_path?: string;
+  stage_elapsed_seconds?: number;
 }
 
 export interface JobManagerOptions {
@@ -96,6 +103,7 @@ export class JobManager {
   private runner = new PythonScriptRunner();
   private running: Promise<void> | null = null;
   private startedAt = 0;
+  private stageStartedAt = 0;
   private timedOut = false;
   private jobLimitMs = STANDARD_JOB_MS;
   private frozenSettings: YouTubeReaderSettings | null = null;
@@ -165,7 +173,7 @@ export class JobManager {
           ...settings,
           current_model: settings.model,
           current_vault: this.options.vaultBasePath,
-          plugin_version: "4.1.3",
+          plugin_version: "4.1.5",
           api_key_configured: hasApiKey(this.options.app),
         },
       };
@@ -182,6 +190,7 @@ export class JobManager {
       throw new Error("VIDEO_URL_INVALID: 请提供有效的 YouTube 或 Bilibili 视频链接。");
     }
     this.startedAt = Date.now();
+    this.stageStartedAt = this.startedAt;
     this.timedOut = false;
     this.controller = new AbortController();
     const settings = { ...this.options.getSettings() };
@@ -204,6 +213,10 @@ export class JobManager {
       caption_diagnostic: request.browser_transcript?.status === "ok"
         ? `已读取 ${Array.isArray(request.browser_transcript.entries) ? request.browser_transcript.entries.length : 0} 段字幕（${String(request.browser_transcript.source || "").startsWith("browser:transcript-youtube") ? "页面文字稿" : "YouTube 字幕"}）`
         : [request.browser_transcript?.status, typeof request.browser_transcript?.diagnostic === "string" ? request.browser_transcript.diagnostic : ""].filter(Boolean).join(":"),
+      log_path: resolveInsideVault(
+        this.options.vaultBasePath,
+        `${settings.outputFolder}/.reader-logs/${request.request_id}.jsonl`,
+      ),
     };
     await this.options.persist(this.state);
     this.running = this.run(request).finally(() => {
@@ -256,6 +269,11 @@ export class JobManager {
     let priorFinal: string | null = null;
     let stagingNote = "";
     let published = false;
+    const logger = new JobLogger(
+      String(this.state.log_path),
+      request.request_id,
+      videoId(request.url),
+    );
     try {
       const settings = this.frozenSettings || { ...this.options.getSettings() };
       const preferences = { writingStyle: settings.writingStyle, customWritingInstructions: settings.customWritingInstructions, allowAiExtensions: settings.allowAiExtensions };
@@ -263,11 +281,14 @@ export class JobManager {
       const apiKey = getApiKey(this.options.app);
       const skillVersion = await readSkillVersion(settings.skillDirectory);
       const contract = await readNoteContract(settings.skillDirectory);
+      await logger.write({ event: "job_started", stage: "credentials", resume: Boolean(request.resume), model: settings.model });
+      await logger.write({ event: "caption_capture", stage: "materials", caption_capture: summarizeCaptionCapture(request.browser_transcript) });
       await assertSkillScripts(settings.skillDirectory);
       const cookie = await saveYouTubeCookies(request.cookies || []);
       await this.progress("credentials", `已保存 ${cookie.count} 个 Cookie。`, 4);
 
       let material = await findReusableArtifacts(this.options.vaultBasePath, settings.outputFolder, request.url);
+      await logger.write({ event: "artifact_lookup", stage: "materials", reused_materials: Boolean(material), resume: Boolean(request.resume) });
       if (!material) {
         await this.progress("materials", "正在提取元数据、字幕、SRT 和封面。", 12);
         const args = [
@@ -300,7 +321,7 @@ export class JobManager {
       if (manifestPath) {
         try {
           const candidate = await readFrameManifest(manifestPath);
-          if (candidate.skill_version === skillVersion) manifest = candidate;
+          if (isPatchCompatibleVersion(candidate.skill_version, skillVersion)) manifest = candidate;
         } catch {
           manifestPath = undefined;
         }
@@ -314,7 +335,8 @@ export class JobManager {
           apiBase: settings.apiBase,
           apiKey,
           model: settings.model,
-          signal, timeoutMs: settings.writingStyle === "detailed" ? 240_000 : 180_000,
+          signal, timeoutMs: settings.writingStyle === "detailed" ? WRITING_MODEL_MS : STANDARD_MODEL_MS,
+          stage: "planning", logger,
         }));
         const planDir = path.join(path.dirname(material.note), "assets", videoId(request.url));
         await fs.mkdir(planDir, { recursive: true });
@@ -337,6 +359,18 @@ export class JobManager {
       } else {
         await this.progress("frames", `已复用 ${manifest.frames.length} 张关键画面。`, 72);
       }
+
+      await logger.write({
+        event: "writing_artifacts_ready",
+        stage: "writing",
+        reused_manifest: Boolean(material.manifest),
+        screenshot_count: manifest.frames.length,
+      });
+      await this.setState({
+        screenshot_dir: path.dirname(manifestPath!),
+        screenshot_count: manifest.frames.length,
+        resume_from: "writing",
+      });
 
       await this.progress("writing", `已获得 ${manifest.frames.length} 张关键画面，正在撰写中文学习笔记。`, 76);
       const vaultFrames = manifest.frames.map((frame) => ({
@@ -362,7 +396,8 @@ export class JobManager {
         apiBase: settings.apiBase,
         apiKey,
         model: settings.model,
-        signal, timeoutMs: settings.writingStyle === "detailed" ? 240_000 : 180_000,
+        signal, timeoutMs: WRITING_MODEL_MS,
+        stage: "writing", logger,
       }));
       await fs.writeFile(checkpointPath, JSON.stringify({ manifest: manifestPath, version: skillVersion, model: settings.model, style_fingerprint: styleFingerprint, writing }), "utf8");
       const safeFilename = sanitizeNoteFilename(writing.filename);
@@ -402,7 +437,8 @@ export class JobManager {
           apiBase: settings.apiBase,
           apiKey,
           model: settings.model,
-          signal, timeoutMs: settings.writingStyle === "detailed" ? 240_000 : 180_000,
+          signal, timeoutMs: Math.min(WRITING_MODEL_MS, this.remainingMs()),
+          stage: "validation_repair", logger,
         }));
         const current = await fs.readFile(stagingNote, "utf8");
         const repairedBody = insertCoverAfterSummary(
@@ -438,7 +474,9 @@ export class JobManager {
         topic: writing.topic,
         writing_style: settings.writingStyle,
         generated_at: new Date().toISOString(),
+        resume_from: "",
       });
+      await logger.write({ event: "job_completed", stage: "complete", screenshot_count: manifest.frames.length });
     } catch (error) {
       if (published && finalTarget) await restoreFile(finalTarget, priorFinal);
       if (this.state.status === "cancelled") return;
@@ -456,12 +494,16 @@ export class JobManager {
           result_stage: failure.stage,
           validation_errors: error.result.errors,
           draft_path: stagingNote || undefined,
+          resume_from: String(failure.stage || this.state.stage),
         });
       } else {
         const failedStage = this.state.stage;
-        const message = this.timedOut
+        const rawMessage = this.timedOut
           ? `任务超过 ${Math.round(this.jobLimitMs / 60000)} 分钟硬时限，已停止。`
           : String((error as Error).message || error);
+        const message = errorCode(rawMessage) === "MODEL_TIMEOUT"
+          ? `${rawMessage} 已保留字幕、文章规划和截图，可点击“继续写作（复用素材）”。`
+          : rawMessage;
         await this.setState({
           type: "error",
           status: "error",
@@ -471,8 +513,15 @@ export class JobManager {
           can_resume: true,
           result_stage: failedStage,
           technical_message: message,
+          resume_from: String(failedStage),
         });
       }
+      await logger.write({
+        event: "job_failed",
+        stage: String(this.state.stage),
+        error_code: String(this.state.code || errorCode(String((error as Error).message || error))),
+        error_message: String((error as Error).message || error),
+      });
     } finally {
       clearTimeout(hardTimeout);
       clearInterval(heartbeat);
@@ -517,18 +566,28 @@ export class JobManager {
 
   private async heartbeat(): Promise<void> {
     if (this.state.status !== "running") return;
-    await this.setState({ elapsed_seconds: Math.floor((Date.now() - this.startedAt) / 1000) });
+    const stageSeconds = Math.floor((Date.now() - this.stageStartedAt) / 1000);
+    await this.setState({
+      elapsed_seconds: Math.floor((Date.now() - this.startedAt) / 1000),
+      stage_elapsed_seconds: stageSeconds,
+      ...(this.state.stage === "writing"
+        ? { message: `模型正在生成正文，已等待 ${stageSeconds} 秒（本阶段最长 ${Math.round(WRITING_MODEL_MS / 1000)} 秒）；字幕、规划和截图已保存。` }
+        : {}),
+    });
   }
 
   private async progress(stage: string, message: string, percent: number): Promise<void> {
     if (this.state.status !== "running") return;
+    const normalizedStage = normalizeStage(stage);
+    if (normalizedStage !== this.state.stage) this.stageStartedAt = Date.now();
     await this.setState({
       type: "progress",
       status: "running",
-      stage: normalizeStage(stage),
+      stage: normalizedStage,
       message,
       progress_percent: Math.max(this.state.progress_percent, Math.min(99, Math.round(percent))),
       elapsed_seconds: Math.floor((Date.now() - this.startedAt) / 1000),
+      stage_elapsed_seconds: Math.floor((Date.now() - this.stageStartedAt) / 1000),
     });
   }
 

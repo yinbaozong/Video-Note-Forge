@@ -14,10 +14,12 @@ const cancel = document.getElementById("cancel");
 const openNote = document.getElementById("openNote");
 const copyPath = document.getElementById("copyPath");
 const copyPhotosPath = document.getElementById("copyPhotosPath");
+const copyLogPath = document.getElementById("copyLogPath");
 const retryConnection = document.getElementById("retryConnection");
-const { isConnectionError, shouldOfferAsr } = YouTubeReaderProtocol;
+const { isConnectionError, shouldOfferAsr, shouldOfferResume } = YouTubeReaderProtocol;
 let currentNotePath = "";
 let currentPhotosPath = "";
+let currentLogPath = "";
 let currentVideoUrl = "";
 let currentVideoTitle = "";
 let starting = false;
@@ -88,7 +90,10 @@ function render(state) {
   progressText.textContent = percent + "%";
   renderTimeline(stage, state.status);
   start.disabled = running;
-  resume.hidden = !(state.status === "error" && state.can_resume === true && state.video_url);
+  resume.hidden = !shouldOfferResume(state);
+  resume.textContent = state.resume_from === "writing" || state.code === "MODEL_TIMEOUT"
+    ? "继续写作（复用素材）"
+    : "继续上次任务";
   retryAsr.hidden = !canRetryAsr;
   retryAsr.disabled = !state.video_url;
   asrNotice.hidden = !canRetryAsr;
@@ -99,6 +104,7 @@ function render(state) {
   if (state.video_url) taskLines.push("视频位置：" + state.video_url);
   if (state.output_dir) taskLines.push("预计保存位置：" + state.output_dir);
   if (state.draft_path && state.status === "error") taskLines.push("已保留正文草稿：" + state.draft_path);
+  if (state.log_path && state.status === "error") taskLines.push("诊断日志：" + state.log_path);
   if (state.allow_asr && running) taskLines.push("字幕方式：ASR 语音识别（需要下载音频）");
   if (state.caption_diagnostic?.startsWith("已读取")) taskLines.push(state.caption_diagnostic);
   taskInfo.hidden = taskLines.length === 0;
@@ -107,10 +113,12 @@ function render(state) {
   openNote.hidden = !state.note_path;
   copyPath.hidden = !state.note_path;
   copyPhotosPath.hidden = !state.screenshot_dir;
+  copyLogPath.hidden = !state.log_path;
   retryConnection.hidden = !(isConnectionError(state)
     || (state.status === "error" && /Obsidian|127\.0\.0\.1:32191/.test(state.message || "")));
   currentNotePath = state.note_path || "";
   currentPhotosPath = state.screenshot_dir || "";
+  currentLogPath = state.log_path || "";
   currentVideoUrl = state.video_url || "";
   currentVideoTitle = state.video_title || "";
   resultNode.textContent = state.note_path
@@ -179,6 +187,12 @@ copyPhotosPath.addEventListener("click", async () => {
   await navigator.clipboard.writeText(currentPhotosPath);
   copyPhotosPath.textContent = "已复制";
   setTimeout(() => { copyPhotosPath.textContent = "复制照片路径"; }, 1500);
+});
+copyLogPath.addEventListener("click", async () => {
+  if (!currentLogPath) return;
+  await navigator.clipboard.writeText(currentLogPath);
+  copyLogPath.textContent = "已复制";
+  setTimeout(() => { copyLogPath.textContent = "复制诊断日志"; }, 1500);
 });
 retryConnection.addEventListener("click", async () => {
   retryConnection.disabled = true;

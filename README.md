@@ -2,7 +2,23 @@
 
 把 YouTube、Bilibili 等长视频整理成适合 Obsidian 长期学习的中文笔记，并保留 SRT、封面和与正文对应的关键截图。
 
-当前版本：`4.1.3`
+当前版本：`4.1.5`
+
+### 4.1.5 字幕面板更新兼容
+
+Transcript YouTube 1.0.10 已将全文从旧版 `youtube-translator` 自定义元素迁移到 `#transcript-youtube-root` 的开放 Shadow DOM。阅读器同时识别新旧面板，按每条字幕链接的视频 ID 验证归属，并检查全文覆盖范围；已显示的完整文字稿可直接用于现有 Skill，无需额外启用 ASR。
+
+恢复任务按视频 ID 匹配当前页面，链接带不同时间参数也能复用已加载字幕。诊断日志新增各采集分支、行数和完整性结果，不包含字幕正文、Cookie 或签名地址。
+
+升级后重启 Obsidian，在 `chrome://extensions` 重新加载阅读器，然后在原视频页面点击“生成学习笔记”或“继续上次任务”。看到“已读取 N 段字幕（页面文字稿）”表示页面采集成功。遇到失败先保留日志，通过“复制诊断日志”取得路径；ASR 仅用于无法取得完整字幕且用户明确接受音频下载与语音识别的情况。
+
+目前一次处理一个视频。关闭弹窗不会停止任务；等待当前任务结束再切换视频生成。尚未添加多视频队列或并发任务。已通过新旧面板、错误视频、部分字幕和链接参数的自动回归；真实浏览器工具连接受阻，未宣称该视频端到端生成成功。
+
+### 4.1.4 模型超时续写与诊断日志
+
+修复失败状态被 Chrome 当成 HTTP 错误丢弃的问题。模型超时或 Obsidian 中断后，弹窗会显示“继续写作（复用素材）”，直接复用已有字幕、SRT、文章规划和截图；同一任务的终态会覆盖旧会话缓存，不再丢失继续入口。
+
+每次任务在 `YouTube video/.reader-logs/` 写入按请求 ID 关联的 JSONL 诊断日志，记录模型阶段、模型名、输入字符数、时限、HTTP 状态与耗时，不记录 API Key、Cookie、字幕正文或完整提示词。标准模式写作请求时限从 180 秒调整为 240 秒，仍受 8 分钟任务总上限约束。
 
 ### 4.1.3 已加载字幕与写作格式修复
 
@@ -85,8 +101,8 @@ Chrome 当前视频页
 
 | 方式 | 发布包 | 适合人群 | 依赖 |
 | --- | --- | --- | --- |
-| 完整阅读器 | `youtube-reader-chrome-obsidian-v4.1.3.zip` | 追求稳定的一键操作 | Chrome、Obsidian、Python、FFmpeg、Node.js、模型 API Key |
-| 仅 Skill | `youtube-transcript-skill-v4.1.3.zip` | 已经使用 OpenCode，愿意自行调用命令 | OpenCode、Python、FFmpeg、Node.js |
+| 完整阅读器 | `youtube-reader-chrome-obsidian-v4.1.5.zip` | 追求稳定的一键操作 | Chrome、Obsidian、Python、FFmpeg、Node.js、模型 API Key |
+| 仅 Skill | `youtube-transcript-skill-v4.1.5.zip` | 已经使用 OpenCode，愿意自行调用命令 | OpenCode、Python、FFmpeg、Node.js |
 
 朋友使用完整阅读器时不需要安装 OpenCode，但需要使用自己的模型 API Key。
 

@@ -83,7 +83,9 @@ async function pluginFetch(path, options = {}) {
   } catch (_error) {
     throw new Error("Obsidian 插件返回了无效响应");
   }
-  if (!response.ok || payload?.type === "error") {
+  // Job status endpoints legitimately use type=error for a failed task. HTTP
+  // status, not the job-state type, determines whether the local RPC failed.
+  if (!response.ok) {
     const method = String(options.method || "GET").toUpperCase();
     const endpoint = `${method} ${path.split("?")[0]}`;
     const message = payload?.code === "EXTENSION_CLIENT_REJECTED"
@@ -198,6 +200,16 @@ function isYouTubeUrl(url) {
   return /^(https:\/\/(www\.|m\.)?youtube\.com\/(watch|shorts)\b|https:\/\/youtu\.be\/)/.test(url || "");
 }
 
+function youtubeVideoId(raw) {
+  try {
+    const parsed = new URL(raw);
+    if (!isYouTubeUrl(raw)) return "";
+    return parsed.hostname === "youtu.be"
+      ? parsed.pathname.split("/")[1] || ""
+      : parsed.searchParams.get("v") || parsed.pathname.split("/")[2] || "";
+  } catch { return ""; }
+}
+
 async function startJob(options = {}) {
   if (startPromise) return startPromise;
   startPromise = startJobUnlocked(options).catch(async error => {
@@ -290,7 +302,7 @@ async function startJobUnlocked(options = {}) {
 
   try {
     let browserTranscript;
-    if (tab?.id && url === tab.url) {
+    if (tab?.id && youtubeVideoId(url) && youtubeVideoId(url) === youtubeVideoId(tab.url)) {
       await updateState({ message: "正在读取当前 YouTube 页面的完整字幕（最多 15 秒）。" });
       try {
         const id = new URL(url).searchParams.get("v") || new URL(url).pathname.split("/")[2];
@@ -417,7 +429,6 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             if (startPromise || revision !== observedRevision) return state;
             if (
               ["ok", "error", "cancelled"].includes(latest.status)
-              && (state.status === "idle" || latest.request_id !== state.request_id)
               && latest.request_id !== state.dismissed_request_id
             ) {
               await updateState(applyStatus(latest));

@@ -6,9 +6,9 @@ const vm = require("node:vm");
 
 const extensionRoot = path.resolve(__dirname, "..");
 
-function createWorker(fetchImpl, capture) {
+function createWorker(fetchImpl, capture, initialJobState) {
   let listener;
-  const stored = {};
+  const stored = initialJobState ? { jobState: initialJobState } : {};
   const context = vm.createContext({
     Headers,
     Response,
@@ -32,7 +32,7 @@ function createWorker(fetchImpl, capture) {
       getAll: async () => [{ domain: ".youtube.com", name: "SID", path: "/", value: "test" }],
     },
     runtime: {
-      getManifest: () => ({ version: "4.1.3" }),
+      getManifest: () => ({ version: "4.1.5" }),
       id: "abcdefghijklmnopabcdefghijklmnop",
       onMessage: { addListener: (value) => { listener = value; } },
     },
@@ -105,6 +105,18 @@ test("failed capture keeps both rendered-panel and native diagnostics", async ()
   });
 });
 
+test("resume captures the same video's loaded panel even with different URL parameters", async () => {
+  let submitted;
+  const worker = createWorker(async (url, options = {}) => {
+    if (url.endsWith("/active")) return jsonResponse({ status: "idle" });
+    if (url.endsWith("/health")) return jsonResponse({ status: "ok" });
+    submitted = JSON.parse(options.body);
+    return jsonResponse({ type: "accepted", status: "running" });
+  }, async () => [{ result: { status: "ok", video_id: "test123", entries: [{ start: 0, text: "loaded" }] } }]);
+  await worker.send({ type: "start_job", resume: true, url: "https://www.youtube.com/watch?v=test123&t=12s" });
+  assert.equal(submitted.browser_transcript?.status, "ok");
+});
+
 test("concurrent starts submit once and status cannot restore the previous failure", async () => {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
@@ -132,7 +144,7 @@ test("start job marks active, health, and RPC requests with the extension identi
   const worker = createWorker(async (url, options = {}) => {
     requests.push({ url, options });
     if (url.endsWith("/active")) return jsonResponse({ type: "status", status: "idle" });
-    if (url.endsWith("/health")) return jsonResponse({ status: "ok", version: "4.1.3", current_vault: "C:\\Vault" });
+    if (url.endsWith("/health")) return jsonResponse({ status: "ok", version: "4.1.5", current_vault: "C:\\Vault" });
     return jsonResponse({
       type: "accepted",
       status: "running",
@@ -148,20 +160,20 @@ test("start job marks active, health, and RPC requests with the extension identi
   for (const request of requests) {
     assert.equal(
       new Headers(request.options.headers).get("X-YouTube-Reader-Client"),
-      "abcdefghijklmnopabcdefghijklmnop@4.1.3"
+      "abcdefghijklmnopabcdefghijklmnop@4.1.5"
     );
   }
 });
 
 test("settings never report connected when the authenticated RPC is rejected", async () => {
   const worker = createWorker(async (url) => {
-    if (url.endsWith("/health")) return jsonResponse({ status: "ok", version: "4.1.3" });
+    if (url.endsWith("/health")) return jsonResponse({ status: "ok", version: "4.1.5" });
     return jsonResponse({
       type: "error",
       status: "error",
       code: "EXTENSION_CLIENT_REJECTED",
       message: "Chrome 扩展请求未通过本地连接校验。",
-      plugin_version: "4.1.3",
+      plugin_version: "4.1.5",
     }, 403);
   });
 
@@ -170,4 +182,36 @@ test("settings never report connected when the authenticated RPC is rejected", a
   assert.equal(response.code, "EXTENSION_CLIENT_REJECTED");
   assert.match(response.message, /POST \/rpc/);
   assert.notEqual(response.connected, true);
+});
+
+test("terminal status refreshes the same request so resumability is not lost in session cache", async () => {
+  const requestId = "timed-out-request";
+  const worker = createWorker(async (url) => {
+    if (url.endsWith("/active")) return jsonResponse({ status: "idle" });
+    if (url.endsWith("/latest")) return jsonResponse({
+      type: "error",
+      request_id: requestId,
+      status: "error",
+      stage: "writing",
+      code: "MODEL_TIMEOUT",
+      message: "模型超时",
+      video_url: "https://www.youtube.com/watch?v=test123",
+      can_resume: true,
+      resume_from: "writing",
+      log_path: "C:\\Vault\\YouTube video\\.reader-logs\\timed-out-request.jsonl"
+    });
+    throw new Error(`Unexpected request: ${url}`);
+  }, undefined, {
+    request_id: requestId,
+    status: "error",
+    stage: "writing",
+    code: "MODEL_TIMEOUT",
+    video_url: "https://www.youtube.com/watch?v=test123",
+    can_resume: false
+  });
+
+  const state = await worker.send({ type: "get_status" });
+  assert.equal(state.can_resume, true);
+  assert.equal(state.resume_from, "writing");
+  assert.match(state.log_path, /reader-logs/);
 });
