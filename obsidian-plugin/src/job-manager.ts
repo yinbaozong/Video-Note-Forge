@@ -1,11 +1,12 @@
 import { promises as fs } from "node:fs";
-import { createHash } from "node:crypto";
 import path from "node:path";
 
 import type { App } from "obsidian";
+import { loadMermaid } from "obsidian";
 
 import {
   bodyOnly,
+  existingCover,
   findReusableArtifacts,
   isPatchCompatibleVersion,
   readFrameManifest,
@@ -23,6 +24,7 @@ import { requestChatJson } from "./model-client";
 import { bindTranscript, frontmatterValue, insertCoverAfterSummary, resolveInsideVault, sanitizeNoteFilename, splitFrontmatter, updateFrontmatter } from "./note-utils";
 import { PythonScriptRunner, timeoutErrorForScript, type ScriptRunResult } from "./process-runner";
 import { planningPrompt, repairPrompt, writingPrompt } from "./prompts";
+import { writingFingerprint, validateDiagrams, WRITING_RULE_VERSION } from "./writing-policy";
 import { getApiKey, type YouTubeReaderSettings } from "./settings";
 import type { PipelineResult, PipelineStage, PipelineStatus } from "./types";
 
@@ -173,7 +175,7 @@ export class JobManager {
           ...settings,
           current_model: settings.model,
           current_vault: this.options.vaultBasePath,
-          plugin_version: "4.1.5",
+          plugin_version: "4.2.0",
           api_key_configured: hasApiKey(this.options.app),
         },
       };
@@ -277,10 +279,10 @@ export class JobManager {
     try {
       const settings = this.frozenSettings || { ...this.options.getSettings() };
       const preferences = { writingStyle: settings.writingStyle, customWritingInstructions: settings.customWritingInstructions, allowAiExtensions: settings.allowAiExtensions };
-      const styleFingerprint = createHash("sha256").update(JSON.stringify(preferences)).digest("hex");
       const apiKey = getApiKey(this.options.app);
       const skillVersion = await readSkillVersion(settings.skillDirectory);
       const contract = await readNoteContract(settings.skillDirectory);
+      const styleFingerprint = writingFingerprint(preferences, contract);
       await logger.write({ event: "job_started", stage: "credentials", resume: Boolean(request.resume), model: settings.model });
       await logger.write({ event: "caption_capture", stage: "materials", caption_capture: summarizeCaptionCapture(request.browser_transcript) });
       await assertSkillScripts(settings.skillDirectory);
@@ -321,7 +323,7 @@ export class JobManager {
       if (manifestPath) {
         try {
           const candidate = await readFrameManifest(manifestPath);
-          if (isPatchCompatibleVersion(candidate.skill_version, skillVersion)) manifest = candidate;
+          if (isPatchCompatibleVersion(candidate.skill_version, skillVersion) || /^4\.\d+\.\d+$/.test(candidate.skill_version)) manifest = candidate;
         } catch {
           manifestPath = undefined;
         }
@@ -379,6 +381,7 @@ export class JobManager {
         obsidian_embed: `![[${vaultRelative(this.options.vaultBasePath, frame.path)}]]`,
       }));
       const draftSource = await fs.readFile(material.note, "utf8");
+      const cover = await existingCover(this.options.vaultBasePath, draftSource, manifestPath!);
       const srtPath = vaultRelative(this.options.vaultBasePath, material.transcript);
       const stagingDir = resolveInsideVault(this.options.vaultBasePath, `${settings.outputFolder}/.reader-drafts/${videoId(request.url)}`);
       await fs.mkdir(stagingDir, { recursive: true });
@@ -406,12 +409,14 @@ export class JobManager {
       stagingNote = path.join(stagingDir, safeFilename);
       const finalBody = insertCoverAfterSummary(
         bindTranscript(writing.body, srtPath),
-        frontmatterValue(draftSource, "cover"),
+        cover,
       );
       const finalSource = composeNote(draftSource, finalBody, {
         title: safeFilename.replace(/\.md$/i, ""),
         skill_version: skillVersion,
-        quality_profile_version: "1",
+        quality_profile_version: "2",
+        writing_rules: WRITING_RULE_VERSION,
+        cover,
         topic: writing.topic,
         generated_at: new Date().toISOString(),
         writing_style: settings.writingStyle,
@@ -529,10 +534,27 @@ export class JobManager {
   }
 
   private async validate(settings: YouTubeReaderSettings, note: string, signal: AbortSignal): Promise<ScriptRunResult> {
-    return this.runScript(settings, "validate_note.py", [
+    const result = await this.runScript(settings, "validate_note.py", [
       note,
       "--vault", this.options.vaultBasePath,
     ], signal, Math.min(60_000, this.remainingMs()));
+    const errors = await validateDiagrams(bodyOnly(await fs.readFile(note, "utf8")), async (source) => {
+      if (signal.aborted) throw new Error("CANCELLED");
+      const engine = await loadMermaid();
+      await engine.parse(source);
+      const output = await engine.render(`readerDiagram${Date.now()}${Math.random().toString(36).slice(2)}`, source);
+      if (!output.svg?.includes("<svg")) throw new Error("DIAGRAM_RENDER_FAILED");
+    });
+    if (errors.length) {
+      const last = result.results.at(-1);
+      if (last) {
+        last.status = "error";
+        last.code = "NOTE_VALIDATION_FAILED";
+        last.errors = [...(last.errors || []), ...errors];
+      }
+      result.exitCode = 1;
+    }
+    return result;
   }
 
   private async runScript(

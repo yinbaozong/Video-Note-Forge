@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -65,12 +66,12 @@ class V3ContractTests(unittest.TestCase):
         self.assertEqual(runner.timeout, 45)
 
     def test_version_is_single_source(self) -> None:
-        self.assertEqual(VERSION, "4.1.5")
-        self.assertEqual(version_text(), "youtube-transcript 4.1.5")
+        self.assertEqual(VERSION, "4.2.0")
+        self.assertEqual(version_text(), "youtube-transcript 4.2.0")
 
     def test_version_report_contains_core_hashes(self) -> None:
         report = version_report()
-        self.assertEqual(report["skill_version"], "4.1.5")
+        self.assertEqual(report["skill_version"], "4.2.0")
         self.assertIn("scripts/extract_frames.py", report["core_sha256"])
 
     def test_frame_plan_accepts_utf8_bom(self) -> None:
@@ -160,6 +161,16 @@ frame_manifest: "YouTube video/assets/frame-manifest.json"
 - SRT：[[YouTube video/transcripts/test.srt]]
 """
             note.write_text(content, encoding="utf-8")
+            self.assertEqual(validate(note, vault), [])
+
+            v2 = content.replace("quality_profile_version: 1", "quality_profile_version: 2")
+            v2 = re.sub(r"## (核心知识点速览|重点难点解析)\n.*?(?=## )", "", v2, flags=re.DOTALL)
+            diagram = '```mermaid\nflowchart TD\n A["扫描"] --> B["测量"]\n```'
+            v2 = v2.replace("使用简洁的流程关系帮助复习。", diagram).replace("前置知识包括基本概念、实践经验和后续复盘能力。", diagram)
+            note.write_text(v2, encoding="utf-8")
+            self.assertEqual(validate(note, vault), [])
+            manifest_path = assets / "frame-manifest.json"
+            manifest_path.write_text(manifest_path.read_text(encoding="utf-8").replace(VERSION, "4.1.5"), encoding="utf-8")
             self.assertEqual(validate(note, vault), [])
 
             markdown_image = content.replace(

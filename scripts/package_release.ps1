@@ -145,6 +145,7 @@ try {
     }
     Copy-ReleaseTree 'extension' $fullRoot
     Copy-ReleaseTree 'obsidian-plugin' $fullRoot
+    Copy-ReleaseTree 'docs' $fullRoot
 
     $fullZip = Join-Path $outputRoot "youtube-reader-chrome-obsidian-v$version.zip"
     if (Test-Path -LiteralPath $fullZip) { Remove-Item -LiteralPath $fullZip -Force }

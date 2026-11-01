@@ -188,7 +188,7 @@ export class YouTubeReaderSettingTab extends PluginSettingTab {
     let pendingExtensions = this.controller.settings.allowAiExtensions;
     new Setting(containerEl)
       .setName("写作风格")
-      .setDesc("详细教程最长 12 分钟；其他模式最长 8 分钟。")
+      .setDesc("按视频内容自动组织讲解。详细教程最长 12 分钟；其他模式最长 8 分钟。")
       .addDropdown((dropdown) => dropdown
         .addOption("standard", "标准学习笔记")
         .addOption("detailed", "详细教程")
@@ -201,7 +201,7 @@ export class YouTubeReaderSettingTab extends PluginSettingTab {
       .addTextArea((text) => text.setValue(pendingInstructions).onChange((value) => { pendingInstructions = value.trim(); }));
     new Setting(containerEl)
       .setName("允许 AI 延伸解读")
-      .setDesc("仅当自定义要求明确请求时生成，并单列“延伸解读（AI补充）”。")
+      .setDesc("按需补充必要背景与练习，单列“延伸解读（AI补充）”，不冒充视频内容。")
       .addToggle((toggle) => toggle.setValue(pendingExtensions).onChange((value) => { pendingExtensions = value; }));
     new Setting(containerEl).addButton((button) => button.setButtonText("保存写作设置").setCta().onClick(async () => {
       this.controller.settings.writingStyle = pendingStyle;

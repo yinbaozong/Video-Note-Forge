@@ -44,7 +44,7 @@ def split_frontmatter(text: str) -> tuple[str, str]:
 
 
 def section_body(body: str, name: str) -> str:
-    match = re.search(rf"^## {re.escape(name)}\s*$", body, flags=re.MULTILINE)
+    match = re.search(rf"^## {re.escape(name)}(?:[：:][^\n]*)?[ \t]*$", body, flags=re.MULTILINE)
     if not match:
         return ""
     next_section = re.search(r"^## ", body[match.end() :], flags=re.MULTILINE)
@@ -193,7 +193,7 @@ def load_frame_manifest(frontmatter: str, note: Path, vault: Path) -> tuple[dict
     except (OSError, json.JSONDecodeError) as exc:
         return {}, path, [{"code": "FRAME_MANIFEST_INVALID", "message": f"抽帧清单无法读取：{exc}"}]
     frames = payload.get("frames")
-    if payload.get("status") != "ok" or payload.get("skill_version") != VERSION or not isinstance(frames, list) or not frames:
+    if payload.get("status") != "ok" or not re.fullmatch(r"4\.\d+\.\d+", str(payload.get("skill_version", ""))) or not isinstance(frames, list) or not frames:
         errors.append({"code": "FRAME_MANIFEST_INVALID", "message": "抽帧清单必须是当前版本成功生成且至少包含一张真实关键帧。"})
     return payload, path, errors
 
@@ -206,15 +206,18 @@ def validate(note: Path, vault: Path) -> list[dict[str, str]]:
         errors.append({"code": "FILENAME_INVALID", "message": "文件名必须是中文标题 - English Title。"})
     text = note.read_text(encoding="utf-8")
     frontmatter, body = split_frontmatter(text)
-    if frontmatter_value(frontmatter, "skill_version") != VERSION:
+    if not re.fullmatch(r"4\.\d+\.\d+", frontmatter_value(frontmatter, "skill_version") or ""):
         errors.append({"code": "VERSION_MISSING", "message": f"YAML 必须包含 skill_version: {VERSION}。"})
-    if frontmatter_value(frontmatter, "quality_profile_version") != "1":
-        errors.append({"code": "QUALITY_PROFILE_MISSING", "message": "YAML 必须包含 quality_profile_version: 1。"})
+    profile = frontmatter_value(frontmatter, "quality_profile_version")
+    if profile not in {"1", "2"}:
+        errors.append({"code": "QUALITY_PROFILE_MISSING", "message": "YAML 必须包含 quality_profile_version: 1 或 2。"})
     if re.search(r"^#\s+", body, flags=re.MULTILINE):
         errors.append({"code": "DUPLICATE_TITLE", "message": "正文不能包含顶层 # 标题。"})
     positions: list[int] = []
     for name in SECTIONS:
-        found = re.search(rf"^## {re.escape(name)}\s*$", body, flags=re.MULTILINE)
+        if profile == "2" and name in {"核心知识点速览", "重点难点解析"}:
+            continue
+        found = re.search(rf"^## {re.escape(name)}(?:[：:][^\n]*)?[ \t]*$", body, flags=re.MULTILINE)
         if not found:
             errors.append({"code": "SECTION_MISSING", "message": f"缺少章节：{name}。"})
         else:
@@ -225,6 +228,8 @@ def validate(note: Path, vault: Path) -> list[dict[str, str]]:
         if re.search(rf"^## {re.escape(name)}\s*$", body, flags=re.MULTILINE):
             errors.append({"code": "SCAFFOLD_SECTION_PRESENT", "message": f"终稿必须删除脚手架章节：{name}。"})
     errors.extend(terminology_errors(section_body(body, "专业术语表")))
+    if profile == "2":
+        errors.extend(diagram_errors(body))
     details = section_body(body, "详细内容总结")
     for unsafe_target in unsafe_markdown_image_targets(details):
         errors.append(
@@ -333,6 +338,19 @@ def validate(note: Path, vault: Path) -> list[dict[str, str]]:
     latin = len(re.findall(r"[A-Za-z]", prose))
     if chinese < 120 or chinese / max(1, chinese + latin) < 0.45:
         errors.append({"code": "CHINESE_CONTENT_INSUFFICIENT", "message": "正文中文内容不足或夹杂过多英文。"})
+    return errors
+
+
+def diagram_errors(body: str) -> list[dict[str, str]]:
+    errors = []
+    for name in ("可视化总结", "学习图谱"):
+        section = section_body(body, name)
+        blocks = re.findall(r"```mermaid\s*\n(.*?)```", section, re.DOTALL)
+        if not blocks and not re.search(r"不适用[：:][^\n]{15,}", section):
+            errors.append({"code": "DIAGRAM_MISSING", "message": f"{name}必须包含真正的 Mermaid 图表。"})
+        for block in blocks:
+            if not re.match(r"\s*(flowchart|graph)\s+(TD|TB|LR)\b", block) or "-->" not in block or re.search(r"\bclick\s|%%\{|</?(?:script|iframe)\b", block, re.IGNORECASE):
+                errors.append({"code": "DIAGRAM_INVALID", "message": f"{name}需要有关系连线的基础流程图。"})
     return errors
 
 

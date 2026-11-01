@@ -53,6 +53,16 @@ export async function readNoteContract(skillDirectory: string): Promise<string> 
   return fs.readFile(path.join(skillDirectory, "references", "note-contract.md"), "utf8");
 }
 
+export async function existingCover(vault: string, source: string, manifestPath: string): Promise<string> {
+  const declared = resolveVaultLink(vault, frontmatterValue(source, "cover"));
+  if (declared && await exists(declared)) return vaultRelative(vault, declared);
+  for (const extension of ["jpg", "jpeg", "png", "webp"]) {
+    const candidate = path.join(path.dirname(manifestPath), `cover.${extension}`);
+    if (await exists(candidate)) return vaultRelative(vault, candidate);
+  }
+  return "";
+}
+
 export function validateArticlePlan(value: unknown): ArticlePlan {
   if (!value || typeof value !== "object") throw new Error("FRAME_PLAN_INVALID: 画面计划不是 JSON 对象。");
   const plan = value as Partial<ArticlePlan>;
