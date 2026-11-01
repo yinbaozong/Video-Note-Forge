@@ -103,7 +103,7 @@ def detailed_chapters(details: str) -> list[tuple[str, str]]:
     return chapters
 
 
-def terminology_errors(terms: str) -> list[dict[str, str]]:
+def terminology_errors(terms: str, *, require_abbreviations: bool = False) -> list[dict[str, str]]:
     rows: list[list[str]] = []
     for line in terms.splitlines():
         stripped = line.strip()
@@ -111,13 +111,25 @@ def terminology_errors(terms: str) -> list[dict[str, str]]:
             continue
         cells = [cell.strip() for cell in stripped.strip("|").split("|")]
         if len(cells) >= 3:
-            rows.append(cells[:3])
+            rows.append(cells)
     if not rows:
         return [{"code": "TERM_TABLE_MISSING", "message": "专业术语表必须使用“中文术语｜English Full Name｜中文解释”三列表格。"}]
 
+    four_columns = len(rows[0]) == 4 and rows[0][1] in {"缩写", "Abbreviation", "ABBR"}
+    if require_abbreviations and not four_columns:
+        return [{"code": "TERM_ABBREVIATION_COLUMN_MISSING", "message": "术语表需要四列：中文术语｜缩写｜English Full Name｜中文解释。"}]
     data_rows = [row for row in rows[1:] if not all(re.fullmatch(r":?-{3,}:?", cell) for cell in row)]
     errors: list[dict[str, str]] = []
-    for chinese_term, english_name, chinese_explanation in data_rows:
+    known = {"visionlanguageaction": "VLA", "visionlanguageactionmodel": "VLA", "degreeoffreedom": "DOF", "degreesoffreedom": "DOF", "computeraideddesign": "CAD", "fuseddepositionmodeling": "FDM", "simultaneouslocalizationandmapping": "SLAM"}
+    for row in data_rows:
+        if len(row) != (4 if four_columns else 3):
+            errors.append({"code": "TERM_TABLE_INVALID", "message": "术语表各行的列数必须与表头一致。"})
+            continue
+        chinese_term, abbreviation, english_name, chinese_explanation = row if four_columns else (row[0], "", row[1], row[2])
+        if require_abbreviations:
+            expected = known.get(re.sub(r"[^a-z]", "", english_name.lower()))
+            if not abbreviation or expected and expected not in re.sub(r"[^A-Z0-9]", "", abbreviation.upper()):
+                errors.append({"code": "TERM_ABBREVIATION_MISSING", "message": f"术语“{chinese_term}”缺少缩写{(' ' + expected) if expected else ''}；无通用缩写时填写“—”，不要编造。"})
         abbreviation_only = bool(re.fullmatch(r"[A-Z0-9][A-Z0-9+./-]{1,11}", english_name))
         if not re.search(r"[A-Za-z]", english_name) or abbreviation_only:
             errors.append({
@@ -227,7 +239,7 @@ def validate(note: Path, vault: Path) -> list[dict[str, str]]:
     for name in FORBIDDEN_FINAL_SECTIONS:
         if re.search(rf"^## {re.escape(name)}\s*$", body, flags=re.MULTILINE):
             errors.append({"code": "SCAFFOLD_SECTION_PRESENT", "message": f"终稿必须删除脚手架章节：{name}。"})
-    errors.extend(terminology_errors(section_body(body, "专业术语表")))
+    errors.extend(terminology_errors(section_body(body, "专业术语表"), require_abbreviations=frontmatter_value(frontmatter, "writing_rules") == "explanatory-3"))
     if profile == "2":
         errors.extend(diagram_errors(body))
     details = section_body(body, "详细内容总结")

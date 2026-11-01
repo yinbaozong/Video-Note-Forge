@@ -1,5 +1,6 @@
 importScripts("protocol.js");
 importScripts("captions.js");
+importScripts("caption-capture.js");
 
 const PLUGIN_BASE = "http://127.0.0.1:32191";
 const {
@@ -17,14 +18,34 @@ const {
 const EXTENSION_VERSION = chrome.runtime.getManifest().version;
 const CLIENT_IDENTITY = buildClientIdentity(chrome.runtime.id, EXTENSION_VERSION);
 
+function sessionKey(raw) {
+  try {
+    const url = new URL(raw);
+    if (!isVideoPage(raw)) return "global";
+    return url.hostname === "youtu.be" ? `youtube:${url.pathname.slice(1)}`
+      : /bilibili\.com$/.test(url.hostname) ? `bilibili:${url.pathname.replace(/\/$/, "")}:p${url.searchParams.get("p") || "1"}`
+      : `youtube:${url.searchParams.get("v") || url.pathname.split("/")[2]}`;
+  } catch { return "global"; }
+}
+function isVideoPage(raw) {
+  if (/^(https:\/\/(www\.|m\.)?youtube\.com\/(watch|shorts)\b|https:\/\/youtu\.be\/)/.test(raw || "")) return true;
+  try { const url = new URL(raw); return url.protocol === "https:" && ["www.bilibili.com", "bilibili.com"].includes(url.hostname)
+    && /^\/video\/(BV[A-Za-z0-9]+|av\d+)\/?$/.test(url.pathname) && /^[1-9]\d{0,4}$/.test(url.searchParams.get("p") || "1"); } catch { return false; }
+}
+const videoSessions = new Map();
+function createVideoSession(key, initialTab) {
+let currentTab = initialTab;
 let state = createInitialState();
 let pollTimer = null;
 let activePoll = null;
 let startPromise = null;
 let revision = 0;
-const restored = chrome.storage.session.get("jobState").then(({ jobState }) => {
-  if (jobState && revision === 0) state = createInitialState(jobState);
-});
+const storageKey = `jobState:${key}`;
+const restored = (async () => {
+  const saved = await chrome.storage.session.get(storageKey);
+  const legacy = saved[storageKey] || (await chrome.storage.session.get("jobState")).jobState;
+  if (legacy && revision === 0 && (!legacy.video_url || sessionKey(legacy.video_url) === key)) state = createInitialState(legacy);
+})();
 
 function createConnectionError() {
   const error = new Error(CONNECTION_ERROR_MESSAGE);
@@ -35,7 +56,10 @@ function createConnectionError() {
 async function updateActionIndicator(jobState) {
   let badge = "";
   let color = "#6b7785";
-  if (jobState.status === "running") {
+  if (jobState.status === "queued") {
+    badge = "WAIT";
+    color = "#a66b00";
+  } else if (jobState.status === "running") {
     badge = `${Math.max(0, Math.min(100, Number(jobState.progress_percent) || 0))}%`;
     color = "#1976d2";
   } else if (jobState.status === "ok") {
@@ -49,19 +73,19 @@ async function updateActionIndicator(jobState) {
     color = "#6b7785";
   }
   const title = jobState.note_path
-    ? `YouTube 阅读器\n文件位置：${jobState.note_path}`
-    : `YouTube 阅读器：${jobState.message || "准备就绪"}`;
+    ? `视学工坊\n文件位置：${jobState.note_path}`
+    : `视学工坊：${jobState.message || "准备就绪"}`;
   await Promise.all([
-    chrome.action.setBadgeText({ text: badge }),
-    chrome.action.setBadgeBackgroundColor({ color }),
-    chrome.action.setTitle({ title })
+    chrome.action.setBadgeText({ ...(currentTab?.id ? { tabId: currentTab.id } : {}), text: badge }),
+    chrome.action.setBadgeBackgroundColor({ ...(currentTab?.id ? { tabId: currentTab.id } : {}), color }),
+    chrome.action.setTitle({ ...(currentTab?.id ? { tabId: currentTab.id } : {}), title })
   ]);
 }
 
 async function updateState(patch) {
   revision += 1;
   state = { ...state, ...patch };
-  await chrome.storage.session.set({ jobState: state });
+  await chrome.storage.session.set({ [storageKey]: state });
   await updateActionIndicator(state);
 }
 
@@ -116,11 +140,11 @@ function pluginHealth() {
 }
 
 function pluginActive() {
-  return pluginFetch("/active");
+  return pluginFetch("/active" + (key !== "global" ? "?url=" + encodeURIComponent(currentTab.url) : ""));
 }
 
 function pluginLatest() {
-  return pluginFetch("/latest");
+  return pluginFetch("/latest" + (key !== "global" ? "?url=" + encodeURIComponent(currentTab.url) : ""));
 }
 
 function pluginOutputDir(environment) {
@@ -145,7 +169,7 @@ function stopPolling() {
 }
 
 async function pollJob() {
-  if (activePoll || state.status !== "running" || !state.request_id) return state;
+  if (activePoll || !["running", "queued"].includes(state.status) || !state.request_id) return state;
   const expectedRequestId = state.request_id;
   activePoll = (async () => {
     try {
@@ -165,7 +189,7 @@ async function pollJob() {
       }
       if (state.request_id !== expectedRequestId) return state;
       await updateState(applyStatus(message));
-      if (state.status !== "running") stopPolling();
+      if (!["running", "queued"].includes(state.status)) stopPolling();
     } catch (error) {
       if (state.request_id !== expectedRequestId) return state;
       stopPolling();
@@ -221,7 +245,7 @@ async function startJob(options = {}) {
 
 async function startJobUnlocked(options = {}) {
   await restored;
-  if (state.status === "running") await pollJob();
+  if (["running", "queued"].includes(state.status)) await pollJob();
 
   let active;
   try {
@@ -235,20 +259,20 @@ async function startJobUnlocked(options = {}) {
     }));
     return state;
   }
-  if (active.status === "running" && active.request_id) {
+  if (["running", "queued"].includes(active.status) && active.request_id) {
     await updateState(applyStatus(active));
     await updateState({ request_id: active.request_id });
     startPolling();
     return state;
   }
 
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const tab = currentTab;
   const url = options.url || tab?.url || "";
-  if (!isYouTubeUrl(url)) {
+  if (!isVideoPage(url)) {
     await updateState(createInitialState({
       status: "error",
       stage: "failed",
-      message: "请先打开一个 YouTube 视频页面"
+      message: "请先打开 YouTube 或 Bilibili 普通视频页面"
     }));
     return state;
   }
@@ -258,16 +282,17 @@ async function startJobUnlocked(options = {}) {
   await updateState(createInitialState({
     status: "running",
     stage: "credentials",
-    message: allowAsr ? "正在同步 Cookie，随后将使用 ASR" : "正在同步 YouTube Cookie",
+    message: allowAsr ? "正在同步 Cookie，随后将使用 ASR" : "正在同步当前视频平台 Cookie",
     progress_percent: 1,
     video_title: title,
     video_url: url,
     output_dir: "由 Obsidian 插件确定",
     allow_asr: allowAsr
   }));
-  const cookies = await chrome.cookies.getAll({ domain: "youtube.com" });
+  const domain = new URL(url).hostname.endsWith("bilibili.com") ? "bilibili.com" : "youtube.com";
+  const cookies = await chrome.cookies.getAll({ domain });
   if (!cookies.length) {
-    await updateState({ status: "error", stage: "failed", message: "没有读取到 YouTube Cookie，请先登录 YouTube" });
+    await updateState({ status: "error", stage: "failed", message: `没有读取到 ${domain} Cookie，请先登录对应平台` });
     return state;
   }
 
@@ -306,34 +331,18 @@ async function startJobUnlocked(options = {}) {
       await updateState({ message: "正在读取当前 YouTube 页面的完整字幕（最多 15 秒）。" });
       try {
         const id = new URL(url).searchParams.get("v") || new URL(url).pathname.split("/")[2];
-        let renderedTranscript;
-        try {
-          const rendered = await chrome.scripting.executeScript({
+        browserTranscript = await YouTubeReaderCaptionCapture.captureCaptions({
+          isCurrent: () => state.request_id === requestId && ["running", "queued"].includes(state.status),
+          readRendered: async () => (await chrome.scripting.executeScript({
             target: { tabId: tab.id }, world: "ISOLATED", func: collectRenderedCaptions, args: [id],
-          });
-          renderedTranscript = rendered[0]?.result;
-          browserTranscript = renderedTranscript;
-        } catch (error) {
-          renderedTranscript = { status: "panel_capture_failed", diagnostic: String(error?.message || error) };
-          browserTranscript = renderedTranscript;
-        }
-        if (browserTranscript?.status !== "ok") {
-          const captured = await chrome.scripting.executeScript({
+          }))[0]?.result,
+          readNative: async () => (await chrome.scripting.executeScript({
             target: { tabId: tab.id }, world: "MAIN", func: collectPageCaptions, args: [id],
-          });
-          browserTranscript = captured[0]?.result;
-          if (browserTranscript?.status !== "ok") {
-            browserTranscript = {
-              ...browserTranscript,
-              diagnostics: {
-                rendered: renderedTranscript,
-                native: captured[0]?.result,
-              },
-            };
-          }
-        }
+          }))[0]?.result,
+        });
       } catch { browserTranscript = { status: "capture_failed" }; }
     }
+    if (state.request_id !== requestId || !["running", "queued"].includes(state.status)) return state;
     const payload = buildStartPayload({
       requestId,
       url,
@@ -348,9 +357,9 @@ async function startJobUnlocked(options = {}) {
         ? `已读取 ${browserTranscript.entries?.length || 0} 段字幕（${browserTranscript.source?.startsWith("browser:transcript-youtube") ? "页面文字稿" : "YouTube 字幕"}）`
         : [browserTranscript.status, typeof browserTranscript.diagnostic === "string" ? browserTranscript.diagnostic : ""].filter(Boolean).join(":") });
     }
-    if (state.request_id !== requestId || state.status !== "running") return state;
+    if (state.request_id !== requestId || !["running", "queued"].includes(state.status)) return state;
     const response = await pluginRequest(payload);
-    if (state.request_id !== requestId || state.status !== "running") return state;
+    if (state.request_id !== requestId || !["running", "queued"].includes(state.status)) return state;
     await updateState(applyStatus(response));
     if (response.type === "attached" && response.active_request_id) {
       await updateState({ request_id: response.active_request_id });
@@ -369,9 +378,9 @@ async function startJobUnlocked(options = {}) {
 }
 
 async function resumeJob() {
-  if (state.status === "running") return state;
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  const url = state.video_url || (isYouTubeUrl(tab?.url) ? tab.url : "");
+  if (["running", "queued"].includes(state.status)) return state;
+  const tab = currentTab;
+  const url = state.video_url || (isVideoPage(tab?.url) ? tab.url : "");
   if (!url) throw new Error("找不到上次任务的视频链接，请重新打开原视频页面");
   return startJob({
     url,
@@ -382,7 +391,7 @@ async function resumeJob() {
 }
 
 async function cancelJob() {
-  const wasRunning = state.status === "running";
+  const wasRunning = ["running", "queued"].includes(state.status);
   if (wasRunning && state.request_id) {
     await pluginRequest({ type: "cancel_job", request_id: state.request_id });
   }
@@ -409,18 +418,19 @@ async function cancelJob() {
   }));
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  (async () => {
+return { async handle(message, tab) {
+  currentTab = tab;
+  return (async () => {
     if (message.type === "get_status") {
       await restored;
       if (startPromise) return state;
       const observedRevision = revision;
-      if (state.status === "running") await pollJob();
-      if (state.status !== "running") {
+      if (["running", "queued"].includes(state.status)) await pollJob();
+      if (!["running", "queued"].includes(state.status)) {
         try {
           const active = await pluginActive();
           if (startPromise || revision !== observedRevision) return state;
-          if (active.status === "running" && active.request_id) {
+          if (["running", "queued"].includes(active.status) && active.request_id) {
             await updateState(applyStatus(active));
             await updateState({ request_id: active.request_id });
             startPolling();
@@ -474,6 +484,16 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       });
     }
     throw new Error("未知插件消息");
+  })();
+}};
+}
+
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  (async () => {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const key = sessionKey(tab?.url);
+    if (!videoSessions.has(key)) videoSessions.set(key, createVideoSession(key, tab));
+    return videoSessions.get(key).handle(message, tab);
   })().then(sendResponse).catch(error => sendResponse({
     type: "error",
     message: error.message,

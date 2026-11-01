@@ -1,0 +1,8 @@
+{
+  "article_outline": [
+    {"section_id":"intro","title":"概念与问题","start":0,"end":60,"core_claims":["视频引入VLA的输入输出"],"learning_goal":"理解讨论对象"},
+    {"section_id":"body","title":"模型与方法","start":60,"end":5300,"core_claims":["后续讨论机器人模型"],"learning_goal":"定位主体内容"},
+    {"section_id":"end","title":"结语","start":5300,"end":5401,"core_claims":["视频结语"],"learning_goal":"了解后续学习方向"}
+  ],
+  "frames": [{"section_id":"intro","timestamp":30,"purpose":"核对真实视频源在30秒处可解码；仅作为免费抽帧验证，不是正式文章截图计划。","required":true}]
+}

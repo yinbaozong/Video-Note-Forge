@@ -1,5 +1,5 @@
 ---
-description: Execute the optional youtube-transcript v4.2.0 OpenCode compatibility workflow. Never skip transcript-guided frame extraction; allow one note-only validation repair.
+description: Execute the optional youtube-transcript v4.3.0 OpenCode compatibility workflow. Never skip transcript-guided frame extraction; allow one note-only validation repair.
 mode: primary
 permission:
   read: allow

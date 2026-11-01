@@ -46,7 +46,7 @@ export function getApiKey(app: App): string {
     throw new Error("SECRET_STORAGE_UNSUPPORTED: 当前 Obsidian 不支持 SecretStorage，请升级到 1.11.4 或更高版本。");
   }
   const key = app.secretStorage.getSecret(API_KEY_SECRET_ID);
-  if (!key) throw new Error("API_KEY_MISSING: 请先在 YouTube Note Reader 设置中保存模型 API Key。");
+  if (!key) throw new Error("API_KEY_MISSING: 请先在视学工坊设置中保存模型 API Key。");
   return key;
 }
 
@@ -65,7 +65,7 @@ export class YouTubeReaderSettingTab extends PluginSettingTab {
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
-    new Setting(containerEl).setName("YouTube Note Reader").setHeading();
+    new Setting(containerEl).setName("视学工坊 · Video Note Forge").setHeading();
     containerEl.createEl("p", {
       text: "Chrome 扩展负责发送视频和 Cookie；Obsidian 插件直接调用现有 Skill、模型 API 并写入当前 Vault。",
       cls: "youtube-note-reader-status",
@@ -120,7 +120,7 @@ export class YouTubeReaderSettingTab extends PluginSettingTab {
           }
           this.app.secretStorage.setSecret(API_KEY_SECRET_ID, pendingApiKey);
           pendingApiKey = "";
-          new Notice("YouTube Note Reader API Key 已保存。");
+          new Notice("视学工坊 API Key 已保存。");
           this.display();
         }));
 

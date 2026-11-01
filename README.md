@@ -1,10 +1,14 @@
-# YouTube Note Forge
+# 视学工坊 · Video Note Forge
 
-把 YouTube 长视频整理为适合 Obsidian 长期学习的中文笔记，保留独立 SRT、视频封面和与讲解对应的关键截图。
+把 YouTube、Bilibili 视频整理为适合 Obsidian 长期学习的中文笔记，保留独立 SRT、视频封面和与讲解对应的关键截图。
 
-**当前版本：v4.2.0** · [完整示例：ScanRuler](docs/examples/scanruler.md) · [发布说明](docs/releases/v4.2.0.md)
+**当前版本：v4.3.0** · [完整示例：ScanRuler](docs/examples/scanruler.md) · [发布说明](docs/releases/v4.3.0.md)
 
-产品名称保持不变：Chrome 扩展 **YouTube 阅读器**，Obsidian 插件 **YouTube Note Reader**。本版聚焦 YouTube；Bilibili 接入延期，不包含在本版完整阅读器中。
+当前源码为 **v4.3.0开发预览**，展示名改为“视学工坊”；插件ID与配置不变。新增Bilibili普通投稿/分P适配及两个任务并行，真实跨平台双文章生成验收尚未完成，详见[版本说明](docs/releases/v4.3.0.md)。下方安装和使用步骤继续适用，旧名称对应同一插件。
+
+术语表现在同时保留缩写与全称，例如：视觉语言动作模型｜**VLA**｜**Vision-Language-Action**｜结合视觉、语言与动作的模型。没有通用缩写的术语填“—”，不编造。
+
+验证范围：[多视频并行与 Bilibili 计划、实测及验收清单](docs/multivideo-bilibili-plan.md)。开发预览包含相应代码，但不代表真实双视频端到端验收已通过。
 
 ## 笔记是什么样的
 
@@ -41,7 +45,7 @@ ffmpeg -version
 node --version
 ```
 
-完整发布包 `youtube-reader-chrome-obsidian-v4.2.0.zip` 含编译好的插件；普通安装不需要 npm。使用源码且缺少编译产物时，安装器会用 npm 安装并构建插件。
+完整发布包 `youtube-reader-chrome-obsidian-v4.3.0.zip` 含编译好的插件；普通安装不需要 npm。使用源码且缺少编译产物时，安装器会用 npm 安装并构建插件。
 
 ### 2. 安装到 Vault
 
@@ -87,6 +91,8 @@ API Key 保存在 Obsidian SecretStorage，Chrome 不读取密钥。验证会发
 
 流程为字幕与素材提取、文章规划、定点抽帧、写作、校验。已有完整页面文字稿可复用；没有可用字幕时不会自动开启 ASR。只有显式点击“允许 ASR 并重试”才下载音频并进行本地识别，需要事先安装可选依赖。
 
+页面采集不会自动展开描述或文字稿，也不会自动点击播放控件；在原有15秒总预算内观察已加载的字幕面板。字幕问题的已知原因和本地修复验证范围见[字幕采集排查](docs/caption-capture.md)。
+
 模型超时或 Obsidian 中断后，使用继续入口复用已有素材。标准与通俗模式总时限为 8 分钟，详细模式为 12 分钟；网络、字幕可用性和模型响应仍可能导致失败。
 
 ```text
@@ -109,8 +115,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\verify_install.ps1 -Vault "D:
 
 失败时先查看具体阶段与错误；通过“复制诊断日志”定位本地日志，分享前检查隐私。不要把字幕下载失败直接理解为视频没有字幕，也不要发布 Cookie、API Key 或整份私人 Vault。
 
-仅 Skill 用户可选择 `youtube-transcript-skill-v4.2.0.zip`，按 [SKILL.md](SKILL.md) 调用既有脚本；保留可选 OpenCode 入口，但不包含完整阅读器的浏览器同步与任务界面。
+仅 Skill 用户可选择 `youtube-transcript-skill-v4.3.0.zip`，按 [SKILL.md](SKILL.md) 调用既有脚本；保留可选 OpenCode 入口，但不包含完整阅读器的浏览器同步与任务界面。
 
 ## 更多
 
-[版本变化与验证边界](docs/releases/v4.2.0.md) · [完整学习笔记示例](docs/examples/scanruler.md) · [架构](docs/architecture-v4.md) · [MIT License](LICENSE)
+[版本变化与验证边界](docs/releases/v4.3.0.md) · [完整学习笔记示例](docs/examples/scanruler.md) · [架构](docs/architecture-v4.md) · [MIT License](LICENSE)

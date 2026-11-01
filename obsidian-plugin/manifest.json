@@ -1,9 +1,9 @@
 {
   "id": "youtube-note-reader",
-  "name": "YouTube Note Reader",
-  "version": "4.2.0",
+  "name": "视学工坊 · Video Note Forge",
+  "version": "4.3.0",
   "minAppVersion": "1.11.4",
-  "description": "Turn YouTube videos into validated Chinese learning notes with the existing youtube-transcript Skill.",
+  "description": "Turn YouTube and Bilibili videos into illustrated Chinese learning notes, with isolated concurrent tasks.",
   "author": "YouTube Note Forge",
   "isDesktopOnly": true
 }

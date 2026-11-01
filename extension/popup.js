@@ -78,7 +78,7 @@ function send(message) {
 }
 
 function render(state) {
-  const running = state.status === "running";
+  const running = state.status === "running" || state.status === "queued";
   const canRetryAsr = shouldOfferAsr(state);
   statusNode.textContent = state.message || "准备就绪";
   const stage = state.stage || "idle";
@@ -98,7 +98,7 @@ function render(state) {
   retryAsr.disabled = !state.video_url;
   asrNotice.hidden = !canRetryAsr;
   cancel.hidden = !(running || state.status === "error");
-  cancel.textContent = running ? "强制停止" : "清除任务";
+  cancel.textContent = state.status === "queued" ? "取消排队" : running ? "强制停止" : "清除任务";
   const taskLines = [];
   if (state.video_title) taskLines.push("正在处理：" + state.video_title);
   if (state.video_url) taskLines.push("视频位置：" + state.video_url);

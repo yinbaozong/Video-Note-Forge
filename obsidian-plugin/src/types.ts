@@ -1,4 +1,4 @@
-export type PipelineStatus = "idle" | "running" | "ok" | "error" | "cancelled";
+export type PipelineStatus = "idle" | "queued" | "running" | "ok" | "error" | "cancelled";
 
 export type PipelineStage =
   | "credentials"

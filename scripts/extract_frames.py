@@ -505,6 +505,25 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return args
 
 
+def resolve_metadata(runner: YtDlp, url: str, cookies: Path | None, deadline: Deadline) -> dict:
+    if video_platform(url) == "bilibili":
+        from bilibili_source import load_source
+        return load_source(url, cookies, deadline, subtitles=False, streams=True)[0]
+    return json.loads(runner.run(["--dump-single-json", "--no-playlist", url], purpose="resolve frame source", timeout=60).stdout)
+
+
+def bounded_bilibili_segment(source: FrameSource, request: FrameRequest, directory: Path, ffmpeg: str, timeout: int) -> Path | None:
+    target = directory / f"segment_{timestamp_label(request.timestamp)}.mp4"
+    headers = "".join(f"{key}: {value}\r\n" for key, value in source.headers.items())
+    try:
+        result = subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-ss", str(max(0, request.timestamp - 4)), "-headers", headers,
+                                 "-i", source.url, "-t", "8", "-an", "-c:v", "libx264", "-preset", "veryfast", "-fs", str(MAX_SEGMENT_BYTES), str(target)],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+        return target if result.returncode == 0 and target.exists() and target.stat().st_size > MIN_FRAME_BYTES else None
+    except subprocess.TimeoutExpired:
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv or sys.argv[1:])
     if args.version:
@@ -519,7 +538,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Using saved {video_platform(args.url)} cookies: {auto_cookie}", flush=True)
     emit_progress("frames", "正在解析最高 720p 视频来源。", percent=35, current=0, total=len(plan))
     print("Resolving 720p-or-lower remote video stream...", flush=True)
-    metadata = json.loads(runner.run(["--dump-single-json", "--no-playlist", args.url], purpose="resolve frame source", timeout=60).stdout)
+    cookies = None if args.no_cookies else Path(args.cookies) if args.cookies else auto_cookie
+    metadata = resolve_metadata(runner, args.url, cookies, deadline)
     source = select_source(metadata)
     ffmpeg = resolve_ffmpeg()
     video_id = sanitize_filename(str(metadata.get("id") or "video"), max_len=80)
@@ -599,7 +619,7 @@ def main(argv: list[str] | None = None) -> int:
             if not ok and not refreshed and not prefer_segments:
                 refreshed = True
                 print("Refreshing stream URL once...", flush=True)
-                metadata = json.loads(runner.run(["--dump-single-json", "--no-playlist", args.url], purpose="refresh frame source", timeout=45).stdout)
+                metadata = resolve_metadata(runner, args.url, cookies, deadline)
                 source = select_source(metadata)
                 try:
                     if source.protocol in {"m3u8", "m3u8_native"}:
@@ -619,7 +639,7 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     print("Remote seek failed; downloading one bounded 8-second segment...", flush=True)
                     try:
-                        segment = download_short_segment(
+                        segment = bounded_bilibili_segment(source, request, segment_directory, ffmpeg, deadline.timeout_for(45)) if video_platform(args.url) == "bilibili" else download_short_segment(
                             runner,
                             args.url,
                             request,

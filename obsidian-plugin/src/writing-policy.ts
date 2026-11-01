@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-export const WRITING_RULE_VERSION = "explanatory-2";
+export const WRITING_RULE_VERSION = "explanatory-3";
 
 export function writingFingerprint(preferences: unknown, contract: string): string {
   return createHash("sha256").update(JSON.stringify({ preferences, contract, rules: WRITING_RULE_VERSION })).digest("hex");

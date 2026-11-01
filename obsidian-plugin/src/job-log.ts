@@ -60,6 +60,9 @@ export function summarizeCaptionCapture(raw: unknown, depth = 0): CaptionCapture
     if (typeof first === "number" && Number.isFinite(first)) summary.first = first;
     if (typeof last === "number" && Number.isFinite(last)) summary.last = last;
   }
+  if (typeof input.entry_count === "number" && Number.isFinite(input.entry_count) && !Array.isArray(input.entries)) {
+    summary.count = input.entry_count;
+  }
   const branches = input.diagnostics as Record<string, unknown> | undefined;
   if (depth === 0 && branches && typeof branches === "object") {
     for (const field of ["rendered", "native"] as const) {

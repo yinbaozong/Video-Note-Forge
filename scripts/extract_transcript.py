@@ -734,6 +734,14 @@ def deduplicate_entries(entries: list[TranscriptEntry]) -> list[TranscriptEntry]
 
 
 def download_audio(runner: YtDlp, url: str, tmp_dir: Path) -> Path:
+    if video_platform(url) == "bilibili":
+        from bilibili_source import load_source, download_audio as download_bilibili_audio
+        cookie = cookie_arg_path(runner.modes[0][1]) if runner.modes else None
+        deadline = runner.deadline or Deadline(120)
+        metadata, _, _ = load_source(url, cookie, deadline, subtitles=False, streams=True)
+        if not metadata.get("audio_url"):
+            raise PipelineError("ASR_AUDIO_UNAVAILABLE", "materials", "B站没有返回独立音频流，不会为ASR下载完整视频。")
+        return download_bilibili_audio(metadata["audio_url"], tmp_dir / "audio.m4a", deadline)
     output_template = str(tmp_dir / "audio.%(ext)s")
     result = runner.run(
         ["-f", "bestaudio[abr<=96]/bestaudio", "--no-playlist", "-o", output_template, url],
@@ -782,9 +790,9 @@ def best_thumbnail(metadata: dict) -> str | None:
     return metadata.get("thumbnail")
 
 
-def download_url(url: str, target: Path) -> bool:
+def download_url(url: str, target: Path, headers: dict | None = None) -> bool:
     try:
-        request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", **(headers or {})})
         with urllib.request.urlopen(request, timeout=30) as response:
             target.write_bytes(response.read())
         return target.exists() and target.stat().st_size > 0
@@ -1081,7 +1089,7 @@ def save_visual_assets(
     skip_keyframes: bool,
 ) -> tuple[Path | None, list[Path], list[str]]:
     warnings: list[str] = []
-    slug = sanitize_filename(metadata.get("title") or metadata.get("id") or "video", max_len=80)
+    slug = sanitize_filename(metadata.get("id") or metadata.get("title") or "video", max_len=80)
     assets_dir = output_file.parent / "assets" / slug
     assets_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1089,7 +1097,7 @@ def save_visual_assets(
     thumb_url = best_thumbnail(metadata)
     if thumb_url:
         cover_path = assets_dir / ("cover" + extension_from_url(thumb_url))
-        if not download_url(thumb_url, cover_path):
+        if not download_url(thumb_url, cover_path, metadata.get("http_headers")):
             warnings.append("Failed to download cover thumbnail.")
             cover_path = None
 
@@ -1555,7 +1563,7 @@ def create_markdown(
             "",
             "## 专业术语表",
             "",
-            "如果视频包含专业概念、缩写、技术名词或行业术语，请生成术语表；如果术语很少，可以保留 3-5 个最关键的。表格列固定为：中文术语｜English Full Name｜中文解释。英文列不能留空或只写缩写；中文解释要说明它在本视频语境中的含义和作用，不要只翻译字面意思。",
+            "如果视频包含专业概念、缩写、技术名词或行业术语，请生成术语表；如果术语很少，可以保留 3-5 个最关键的。表格列固定为：中文术语｜缩写｜English Full Name｜中文解释。英文列不能留空或只写缩写；中文解释要说明它在本视频语境中的含义和作用，不要只翻译字面意思。",
             "",
             "## 原始字幕 Transcript",
             "",
@@ -1599,7 +1607,7 @@ def create_markdown(
         f"title: {yaml_scalar(title)}",
         f"skill_version: {yaml_scalar(VERSION)}",
         "quality_profile_version: 2",
-        "writing_rules: explanatory-2",
+        "writing_rules: explanatory-3",
         f"filename_title_rule: {yaml_scalar('中文标题 - English Title')}",
         f"english_title_suggestion: {yaml_scalar(title)}",
         f"channel: {yaml_scalar(channel)}",
@@ -1674,7 +1682,7 @@ def create_markdown(
             "",
             "## 专业术语表",
             "",
-            "如果视频包含专业概念、缩写、技术名词或行业术语，请生成术语表；如果术语很少，可以保留 3-5 个最关键的。表格列固定为：中文术语｜English Full Name｜中文解释。英文列不能留空或只写缩写；中文解释要说明它在本视频语境中的含义和作用，不要只翻译字面意思。",
+            "如果视频包含专业概念、缩写、技术名词或行业术语，请生成术语表；如果术语很少，可以保留 3-5 个最关键的。表格列固定为：中文术语｜缩写｜English Full Name｜中文解释。英文列不能留空或只写缩写；中文解释要说明它在本视频语境中的含义和作用，不要只翻译字面意思。",
             "",
             "## 原始字幕 Transcript",
             "",
@@ -1788,7 +1796,14 @@ def main(argv: list[str] | None = None) -> int:
     emit_progress("materials", "正在读取视频元数据。", percent=8)
     print(f"Extracting metadata: {args.url}")
     browser_material = load_browser_transcript(args.browser_transcript, args.url) if args.browser_transcript and not args.force_asr else None
-    metadata = browser_material[0] if browser_material else extract_metadata(runner, args.url)
+    is_bilibili = video_platform(args.url) == "bilibili"
+    if is_bilibili:
+        from bilibili_source import load_source
+        cookie = None if args.no_cookies else Path(args.cookies) if args.cookies else automatic_cookie
+        metadata, bili_entries, language = load_source(args.url, cookie, deadline, subtitles=not args.force_asr, languages=args.langs)
+        browser_material = (metadata, [TranscriptEntry(row["start"], row["end"], row["text"]) for row in bili_entries], "subtitle:bilibili", language) if bili_entries else None
+    else:
+        metadata = browser_material[0] if browser_material else extract_metadata(runner, args.url)
     emit_progress("materials", "元数据已读取，正在获取字幕。", percent=13)
     title = metadata.get("title") or metadata.get("id") or "video"
     output_file = output_dir / (args.output_filename or (suggested_note_filename(title) + ".md"))
@@ -1801,12 +1816,13 @@ def main(argv: list[str] | None = None) -> int:
         transcript_language = ""
         if browser_material:
             _, transcript_entries, transcript_source, transcript_language = browser_material
-            emit_progress("materials", f"已读取浏览器完整字幕，共 {len(transcript_entries)} 段。", percent=20)
+            label = "B站当前分P字幕" if is_bilibili else "浏览器完整字幕"
+            emit_progress("materials", f"已读取{label}，共 {len(transcript_entries)} 段。", percent=20)
         warnings: list[str] = []
         subtitle_error = ""
 
-        choice = None if args.force_asr or browser_material else choose_subtitle(metadata, args.langs)
-        if choice is None and not args.force_asr and not browser_material:
+        choice = None if args.force_asr or browser_material or is_bilibili else choose_subtitle(metadata, args.langs)
+        if choice is None and not args.force_asr and not browser_material and not is_bilibili:
             choice = reprobe_subtitle_choice(runner, args.url, args.langs)
             if choice:
                 print(f"Recovered subtitle track after re-probe: {choice.lang} ({choice.source})")
@@ -1823,6 +1839,8 @@ def main(argv: list[str] | None = None) -> int:
 
         if not transcript_entries:
             if not args.allow_asr:
+                if is_bilibili:
+                    raise PipelineError("SUBTITLE_UNAVAILABLE", "materials", "B站当前分P没有返回可下载字幕；画面内烧录的文字不等于字幕文件。仅在明确允许后使用ASR。")
                 raise transcript_unavailable_error(choice, subtitle_error)
             print("No usable subtitles found; downloading audio for ASR fallback...")
             emit_progress("materials", "正在下载 ASR 音频（最多 120 秒）。", percent=18)

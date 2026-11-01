@@ -20,6 +20,7 @@ $skillSourceFiles = @(
     'scripts\extract_frames.py',
     'scripts\validate_note.py',
     'scripts\video_common.py',
+    'scripts\bilibili_source.py',
     'scripts\video_note.py',
     'scripts\deduplicate_transcript.py',
     'references\note-contract.md'

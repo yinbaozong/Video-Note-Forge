@@ -17,7 +17,7 @@ import {
   vaultRelative,
   type FrameManifest,
 } from "./artifacts";
-import { saveYouTubeCookies, type BrowserCookie } from "./cookies";
+import { saveBrowserCookies, type BrowserCookie } from "./cookies";
 import { mapPipelineFailure } from "./errors";
 import { JobLogger, summarizeCaptionCapture } from "./job-log";
 import { requestChatJson } from "./model-client";
@@ -27,6 +27,7 @@ import { planningPrompt, repairPrompt, writingPrompt } from "./prompts";
 import { writingFingerprint, validateDiagrams, WRITING_RULE_VERSION } from "./writing-policy";
 import { getApiKey, type YouTubeReaderSettings } from "./settings";
 import type { PipelineResult, PipelineStage, PipelineStatus } from "./types";
+import { videoAssetId } from "./video-identity";
 
 const STANDARD_JOB_MS = 8 * 60 * 1000;
 const DETAILED_JOB_MS = 12 * 60 * 1000;
@@ -118,6 +119,8 @@ export class JobManager {
     return { ...this.state };
   }
 
+  async waitUntilSettled(): Promise<void> { await this.running; }
+
   active(): JobState | null {
     return this.state.status === "running" ? this.latest : null;
   }
@@ -175,7 +178,7 @@ export class JobManager {
           ...settings,
           current_model: settings.model,
           current_vault: this.options.vaultBasePath,
-          plugin_version: "4.2.0",
+          plugin_version: "4.3.0",
           api_key_configured: hasApiKey(this.options.app),
         },
       };
@@ -221,6 +224,7 @@ export class JobManager {
       ),
     };
     await this.options.persist(this.state);
+    if (this.controller.signal.aborted) return this.latest;
     this.running = this.run(request).finally(() => {
       this.running = null;
       this.controller = null;
@@ -271,6 +275,7 @@ export class JobManager {
     let priorFinal: string | null = null;
     let stagingNote = "";
     let published = false;
+    let credentialDirectory = "";
     const logger = new JobLogger(
       String(this.state.log_path),
       request.request_id,
@@ -286,7 +291,9 @@ export class JobManager {
       await logger.write({ event: "job_started", stage: "credentials", resume: Boolean(request.resume), model: settings.model });
       await logger.write({ event: "caption_capture", stage: "materials", caption_capture: summarizeCaptionCapture(request.browser_transcript) });
       await assertSkillScripts(settings.skillDirectory);
-      const cookie = await saveYouTubeCookies(request.cookies || []);
+      const platform = new URL(request.url).hostname.endsWith("bilibili.com") ? "bilibili" : "youtube";
+      const cookie = await saveBrowserCookies(request.cookies || [], platform, request.request_id);
+      credentialDirectory = path.dirname(cookie.path);
       await this.progress("credentials", `已保存 ${cookie.count} 个 Cookie。`, 4);
 
       let material = await findReusableArtifacts(this.options.vaultBasePath, settings.outputFolder, request.url);
@@ -295,6 +302,7 @@ export class JobManager {
         await this.progress("materials", "正在提取元数据、字幕、SRT 和封面。", 12);
         const args = [
           request.url,
+          `待命名 - ${videoId(request.url)}.md`,
           "--vault", this.options.vaultBasePath,
           "--output-dir", settings.outputFolder,
           "--cookies", cookie.path,
@@ -404,7 +412,8 @@ export class JobManager {
       }));
       await fs.writeFile(checkpointPath, JSON.stringify({ manifest: manifestPath, version: skillVersion, model: settings.model, style_fingerprint: styleFingerprint, writing }), "utf8");
       const safeFilename = sanitizeNoteFilename(writing.filename);
-      finalTarget = resolveInsideVault(this.options.vaultBasePath, `${settings.outputFolder}/${safeFilename}`);
+      const isolatedFilename = `${safeFilename.replace(/\.md$/i, "")} [${videoId(request.url)}].md`;
+      finalTarget = resolveInsideVault(this.options.vaultBasePath, `${settings.outputFolder}/${isolatedFilename}`);
       priorFinal = await readIfExists(finalTarget);
       stagingNote = path.join(stagingDir, safeFilename);
       const finalBody = insertCoverAfterSummary(
@@ -530,6 +539,7 @@ export class JobManager {
     } finally {
       clearTimeout(hardTimeout);
       clearInterval(heartbeat);
+      if (credentialDirectory) await fs.rm(credentialDirectory, { recursive: true, force: true }).catch(() => undefined);
     }
   }
 
@@ -654,6 +664,7 @@ async function assertSkillScripts(skill: string): Promise<void> {
     "scripts/extract_transcript.py",
     "scripts/extract_frames.py",
     "scripts/validate_note.py",
+      "scripts/bilibili_source.py",
   ]) {
     try {
       await fs.access(path.join(skill, ...relative.split("/")));
@@ -690,14 +701,7 @@ function isSupportedVideoUrl(url: string): boolean {
 }
 
 function videoId(url: string): string {
-  try {
-    const parsed = new URL(url);
-    if (parsed.hostname === "youtu.be") return parsed.pathname.slice(1).replace(/[^A-Za-z0-9_-]/g, "") || "video";
-    return (parsed.searchParams.get("v") || parsed.pathname.split("/").filter(Boolean).at(-1) || "video")
-      .replace(/[^A-Za-z0-9_-]/g, "") || "video";
-  } catch {
-    return "video";
-  }
+  return videoAssetId(url);
 }
 
 function requiredString(value: unknown, code: string): string {

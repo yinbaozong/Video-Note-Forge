@@ -8,7 +8,7 @@ export class TaskCenterView extends ItemView {
   private query = "";
   private period = "all";
   private topic = "";
-  constructor(leaf: WorkspaceLeaf, private readonly source: { history(): TaskHistoryEntry[]; current(): JobState; open(path: string): Promise<void> }) { super(leaf); }
+  constructor(leaf: WorkspaceLeaf, private readonly source: { history(): TaskHistoryEntry[]; current(): JobState; tasks?(): JobState[]; open(path: string): Promise<void> }) { super(leaf); }
   getViewType(): string { return TASK_CENTER_VIEW; }
   getDisplayText(): string { return "视频笔记"; }
   getIcon(): string { return "video"; }
@@ -25,7 +25,8 @@ export class TaskCenterView extends ItemView {
     root.createEl("h3", { text: "视频笔记" });
     const current = this.source.current();
     root.createEl("div", { cls: "youtube-reader-summary", text: `${history.length} 篇已完成` });
-    if (current.status === "running") {
+    const tasks = this.source.tasks?.() || [current];
+    for (const current of tasks.filter(task => task.status === "running" || task.status === "queued")) {
       const active = root.createDiv({ cls: "youtube-reader-active" });
       active.createDiv({ text: current.video_title || "当前视频" });
       active.createEl("progress", { attr: { max: "100", value: String(current.progress_percent) } });

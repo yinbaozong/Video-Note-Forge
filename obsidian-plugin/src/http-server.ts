@@ -1,13 +1,14 @@
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 
 import type { JobManager } from "./job-manager";
+import type { JobState } from "./job-manager";
 import { isAllowedExtensionOrigin } from "./origin";
 
 const HOST = "127.0.0.1";
 const PORT = 32191;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const CLIENT_HEADER = "x-youtube-reader-client";
-const PLUGIN_VERSION = "4.2.0";
+const PLUGIN_VERSION = "4.3.0";
 
 export interface PluginHttpServerOptions {
   host?: string;
@@ -19,7 +20,7 @@ export class PluginHttpServer {
   private readonly host: string;
   private readonly port: number;
 
-  constructor(private readonly jobs: JobManager, options: PluginHttpServerOptions = {}) {
+  constructor(private readonly jobs: Pick<JobManager, "latest" | "statusFor" | "handleRpc"> & { active(url?: string): JobState | null; latestFor?(url: string): JobState | null; list?(): JobState[] }, options: PluginHttpServerOptions = {}) {
     this.host = options.host || HOST;
     this.port = options.port ?? PORT;
   }
@@ -72,11 +73,16 @@ export class PluginHttpServer {
         return;
       }
       if (request.method === "GET" && url.pathname === "/active") {
-        this.send(response, 200, this.jobs.active() || { type: "status", status: "idle" }, origin, extensionRequest);
+        this.send(response, 200, this.jobs.active(url.searchParams.get("url") || undefined) || { type: "status", status: "idle" }, origin, extensionRequest);
         return;
       }
       if (request.method === "GET" && url.pathname === "/latest") {
-        this.send(response, 200, this.jobs.latest, origin, extensionRequest);
+        const scope = url.searchParams.get("url");
+        this.send(response, 200, scope && this.jobs.latestFor ? this.jobs.latestFor(scope) || { type: "status", status: "idle" } : this.jobs.latest, origin, extensionRequest);
+        return;
+      }
+      if (request.method === "GET" && url.pathname === "/jobs") {
+        this.send(response, 200, { type: "jobs", jobs: this.jobs.list?.() || [this.jobs.latest] }, origin, extensionRequest);
         return;
       }
       if (request.method === "GET" && url.pathname === "/status") {

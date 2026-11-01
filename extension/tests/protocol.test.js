@@ -22,10 +22,10 @@ test("new task state clears ASR and previous output fields", () => {
 
 test("client identity binds every local request to the running extension version", () => {
   assert.equal(
-    buildClientIdentity("abcdefghijklmnopabcdefghijklmnop", "4.2.0"),
-    "abcdefghijklmnopabcdefghijklmnop@4.2.0"
+    buildClientIdentity("abcdefghijklmnopabcdefghijklmnop", "4.3.0"),
+    "abcdefghijklmnopabcdefghijklmnop@4.3.0"
   );
-  assert.throws(() => buildClientIdentity("", "4.2.0"), /扩展 ID/);
+  assert.throws(() => buildClientIdentity("", "4.3.0"), /扩展 ID/);
 });
 
 test("start payload excludes Chrome-side model and vault configuration", () => {
@@ -94,27 +94,27 @@ test("writing timeout offers resume even when an older extension state lost the 
 test("plugin settings prefer RPC values and fall back to health", () => {
   assert.deepEqual(
     normalizePluginSettings(
-      { status: "ok", model: "health/model", default_vault: "C:\\Vault", version: "4.2.0" },
+      { status: "ok", model: "health/model", default_vault: "C:\\Vault", version: "4.3.0" },
       { type: "settings", current_model: "rpc/model", api_key_configured: true }
     ),
     {
       connected: true,
       model: "rpc/model",
       vault: "C:\\Vault",
-      plugin_version: "4.2.0",
+      plugin_version: "4.3.0",
       api_key_configured: true
     }
   );
   assert.deepEqual(
     normalizePluginSettings(
-      { status: "ok", version: "4.2.0" },
+      { status: "ok", version: "4.3.0" },
       { type: "settings", settings: { model: "nested/model", vault: "D:\\Notes" } }
     ),
     {
       connected: true,
       model: "nested/model",
       vault: "D:\\Notes",
-      plugin_version: "4.2.0",
+      plugin_version: "4.3.0",
       api_key_configured: false
     }
   );
@@ -122,19 +122,19 @@ test("plugin settings prefer RPC values and fall back to health", () => {
 
 test("health alone never reports a green connection without a successful settings RPC", () => {
   assert.deepEqual(
-    normalizePluginSettings({ status: "ok", version: "4.2.0" }, {}),
+    normalizePluginSettings({ status: "ok", version: "4.3.0" }, {}),
     {
       connected: false,
       model: "未配置",
       vault: "未配置",
-      plugin_version: "4.2.0",
+      plugin_version: "4.3.0",
       api_key_configured: false
     }
   );
 });
 
 test("connection failure copy is stable and actionable", () => {
-  assert.equal(CONNECTION_ERROR_MESSAGE, "请先打开 Obsidian，并启用 YouTube Note Reader 插件。");
+  assert.equal(CONNECTION_ERROR_MESSAGE, "请先打开 Obsidian，并启用视学工坊插件。");
 });
 
 test("recognizes stale origin failures without hiding pipeline errors", () => {

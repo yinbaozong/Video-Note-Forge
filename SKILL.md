@@ -3,11 +3,13 @@ name: youtube-transcript
 description: Use for YouTube, Bilibili, and other video URLs when the user wants a Chinese Obsidian learning note with SRT subtitles, transcript-guided screenshots, and a fixed fail-fast workflow. Run the provided scripts only; never use browser automation, Chrome for Testing, Puppeteer, Canvas, or unbounded retries.
 ---
 
-# YouTube Transcript v4.2.0
+# YouTube Transcript v4.3.0
 
 The primary full-product runtime is the `youtube-note-reader` Obsidian desktop plugin. It owns the deterministic state machine, calls the configured OpenAI-compatible model, runs these scripts, persists task state, and writes the finished note into the active Vault. The Chrome extension only supplies the current video URL and browser Cookie. OpenCode remains an optional Skill-only entry point and is not required by the full browser + Obsidian installation.
 
 Use this Skill as a strict state machine. Do not improvise alternate extraction paths.
+
+For Bilibili, use an ordinary `https://www.bilibili.com/video/BV.../?p=N` URL. The scripts use `bilibili-api-python` for authenticated metadata, WBI signing, subtitles and stream resolution; do not invoke yt-dlp for this platform. A BV plus its part identifies the material directory. Each part is one note; do not silently process a whole collection. Short links must first resolve to a video page. Login failures and risk controls are not evidence of absent subtitles. Burned-in text and danmaku are not subtitle files; ASR still requires explicit consent. Supply the platform cookie file with `--cookies` for Skill-only usage; never place credentials in prompts or notes.
 
 ## Version
 
@@ -68,12 +70,12 @@ ASR is disabled by default. Use `--allow-asr` only if the user explicitly accept
 ## Final note requirements
 
 - Filename: `中文标题 - English Title`.
-- YAML contains the current `skill_version`, `quality_profile_version: 2`, `writing_rules: explanatory-2`, and a valid `frame_manifest` written by `extract_frames.py`.
+- YAML contains the current `skill_version`, `quality_profile_version: 2`, `writing_rules: explanatory-3`, and a valid `frame_manifest` written by `extract_frames.py`.
 - Read the shared contract before planning and writing: adapt science, DIY, reviews, and travel automatically; explain unfamiliar concepts before evidence, results, and limitations. For a dense 25-minute video, aim for 5000-7000 Chinese characters without padding. Keep optional AI extensions separate from source content.
 - Include distinct, connected Mermaid process and concept diagrams, not lists masquerading as diagrams. The shared contract defines evidence-aware captions and the optional-section rules.
 - Body begins at `## 一句话摘要` without a duplicate H1 title.
 - Remove source status, video description, visual-material indexes, extraction warnings, task instructions, and self-check sections from the final body; YAML already carries source metadata.
-- Professional terminology must first appear as `中文术语（English Full Name, ABBR）`; omit only ABBR when no accepted abbreviation exists. The terminology table must include the English full name and a Chinese contextual explanation.
+- Professional terminology must first appear as `中文术语（English Full Name, ABBR）`. The glossary must have four columns: `中文术语 | 缩写 | English Full Name | 中文解释`. Preserve standard abbreviations such as VLA, DoF and CAD alongside their full names; never omit an abbreviation that the source defined. Use `—` only when no established abbreviation exists; never invent one. Example: `视觉语言动作模型 | VLA | Vision-Language-Action | 结合视觉、语言与动作的模型。` Full names cannot be replaced by abbreviations.
 - When YAML contains a saved `cover`, place it once below the `## 一句话摘要` text. Do not create a placeholder when no cover was extracted, and never count the cover as a keyframe.
 - Let the transcript determine the article outline and depth. Images support the explanation; never shorten or omit important content merely because a matching frame is unavailable.
 - Match article depth to video duration. Every planned chapter needs a real explanation, video evidence or example, and a clear learning implication. Avoid generic filler and repeated paragraphs.

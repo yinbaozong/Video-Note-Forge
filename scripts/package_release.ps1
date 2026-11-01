@@ -105,6 +105,7 @@ try {
         'scripts\extract_transcript.py',
         'scripts\validate_note.py',
         'scripts\video_common.py',
+        'scripts\bilibili_source.py',
         'scripts\video_note.py'
     )) {
         Copy-ReleaseFile $relative $skillRoot
@@ -139,6 +140,7 @@ try {
         'scripts\validate_note.py',
         'scripts\verify_install.ps1',
         'scripts\video_common.py',
+        'scripts\bilibili_source.py',
         'scripts\video_note.py'
     )) {
         Copy-ReleaseFile $relative $fullRoot

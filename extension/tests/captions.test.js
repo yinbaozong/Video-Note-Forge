@@ -34,6 +34,20 @@ test("rejects a stale player response from another video", async () => {
   assert.equal(result.status, "player_not_ready");
 });
 
+test("empty HTTP 200 is diagnosed without expanding description or transcript", async () => {
+  const context = page();
+  let clicks = 0;
+  let timers = 0;
+  const player = context.document.querySelector("#movie_player");
+  context.document.querySelector = selector => selector === "#movie_player" ? player : { click: () => { clicks++; } };
+  context.fetch = async () => ({ ok: true, status: 200, text: async () => "" });
+  context.setTimeout = callback => { timers++; callback(); };
+  const result = await vm.runInContext('collectPageCaptions("P2zRQ3BUu30")', context);
+  assert.equal(result.diagnostic, "caption_response_empty");
+  assert.equal(clicks, 0);
+  assert.equal(timers, 0);
+});
+
 test("reads complete native model even when only visible rows are mounted", async () => {
   const context = page();
   context.document.querySelectorAll = selector => selector === "ytd-transcript-renderer" ? [{ data: { body: { segments: [
@@ -43,6 +57,19 @@ test("reads complete native model even when only visible rows are mounted", asyn
   const result = await vm.runInContext('collectPageCaptions("P2zRQ3BUu30")', context);
   assert.equal(result.status, "ok");
   assert.equal(result.entries.length, 2);
+});
+
+test("separates malformed payloads, empty event lists, and rejected requests", async () => {
+  for (const [response, diagnostic] of [
+    [{ ok: true, status: 200, text: async () => "not JSON" }, "caption_json_invalid"],
+    [{ ok: true, status: 200, text: async () => '{"events":[]}' }, "caption_events_empty"],
+    [{ ok: false, status: 429 }, "caption_http_429"],
+  ]) {
+    const context = page();
+    context.fetch = async () => response;
+    const result = await vm.runInContext('collectPageCaptions("P2zRQ3BUu30")', context);
+    assert.equal(result.diagnostic, diagnostic);
+  }
 });
 
 test("duplicate transcript panels produce one ordered transcript", async () => {

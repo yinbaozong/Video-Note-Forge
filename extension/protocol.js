@@ -4,7 +4,7 @@
   if (root) root.YouTubeReaderProtocol = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function createProtocol() {
   const CONNECTION_ERROR_CODE = "OBSIDIAN_PLUGIN_UNAVAILABLE";
-  const CONNECTION_ERROR_MESSAGE = "请先打开 Obsidian，并启用 YouTube Note Reader 插件。";
+  const CONNECTION_ERROR_MESSAGE = "请先打开 Obsidian，并启用视学工坊插件。";
   const ASR_RETRYABLE_CODES = Object.freeze([
     "SUBTITLE_UNAVAILABLE",
     "SUBTITLE_DOWNLOAD_FAILED",
@@ -123,7 +123,7 @@
     if (message.screenshot_dir) patch.screenshot_dir = message.screenshot_dir;
     if (message.type === "attached" && message.active_request_id) {
       patch.request_id = message.active_request_id;
-      patch.status = "running";
+      patch.status = message.status === "queued" ? "queued" : "running";
     }
     if (message.type === "complete") {
       patch.status = "ok";

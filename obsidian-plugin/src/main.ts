@@ -2,6 +2,7 @@ import { FileSystemAdapter, Notice, Plugin, TFile } from "obsidian";
 
 import { PluginHttpServer } from "./http-server";
 import { JobManager, type JobState } from "./job-manager";
+import { TaskPool } from "./task-pool";
 import { TASK_CENTER_VIEW, TaskCenterView } from "./task-center";
 import { updateHistory, type TaskHistoryEntry } from "./task-history";
 import { probeApiCredentials } from "./model-client";
@@ -15,6 +16,7 @@ import {
 interface PluginData {
   settings?: Partial<YouTubeReaderSettings>;
   latestJob?: JobState;
+  jobs?: JobState[];
   taskHistory?: TaskHistoryEntry[];
   historyImported?: boolean;
 }
@@ -22,7 +24,8 @@ interface PluginData {
 export default class YouTubeNoteReaderPlugin extends Plugin {
   declare settings: YouTubeReaderSettings;
   private data: PluginData = {};
-  private jobs: JobManager | null = null;
+  private jobs: TaskPool | null = null;
+  private saveTail: Promise<void> = Promise.resolve();
   private httpServer: PluginHttpServer | null = null;
   private vaultBasePath = "";
 
@@ -37,31 +40,38 @@ export default class YouTubeNoteReaderPlugin extends Plugin {
     this.registerView(TASK_CENTER_VIEW, (leaf) => new TaskCenterView(leaf, {
       history: () => this.data.taskHistory || [],
       current: () => this.jobs?.latest || this.data.latestJob || ({ status: "idle", progress_percent: 0 } as JobState),
+      tasks: () => this.jobs?.list() || [],
       open: (note) => this.openNote(note),
     }));
     this.addRibbonIcon("video", "视频笔记", () => void this.openTaskCenter());
     this.addCommand({ id: "open-task-center", name: "打开视频笔记任务中心", callback: () => void this.openTaskCenter() });
     this.addCommand({
       id: "open-settings",
-      name: "打开 YouTube Note Reader 设置",
+      name: "打开视学工坊设置",
       callback: () => this.openSettings(),
     });
 
-    this.jobs = new JobManager({
+    const workerOptions = {
       app: this.app,
       vaultBasePath: this.vaultBasePath,
       getSettings: () => this.settings,
-      persist: async (state) => {
+      persist: async (state: JobState) => {
         this.data.latestJob = state;
+        this.data.jobs = [...(this.data.jobs || []).filter(job => job.request_id !== state.request_id), state];
         this.data.taskHistory = updateHistory(this.data.taskHistory || [], state);
         await this.persistData();
         try { this.refreshTaskCenter(); } catch (error) { console.warn("Task center refresh failed", error); }
       },
-      openNote: (note) => this.openNote(note),
+      openNote: (note: string) => this.openNote(note),
       openSettings: () => this.openSettings(),
       validateApiKey: () => this.validateApiKey(),
-      initialState: this.data.latestJob,
-    });
+    };
+    const control = new JobManager(workerOptions);
+    this.jobs = new TaskPool({ limit: 2, initialStates: this.data.jobs || (this.data.latestJob ? [this.data.latestJob] : []), persist: workerOptions.persist,
+      createWorker: persist => {
+        const frozen = { ...this.settings };
+        return new JobManager({ ...workerOptions, getSettings: () => frozen, persist });
+      }, control: payload => control.handleRpc(payload) });
     await this.jobs.markInterruptedOnLoad();
     this.app.workspace.onLayoutReady(() => {
       void this.importHistoryOnce().then(() => this.refreshTaskCenter());
@@ -116,7 +126,8 @@ export default class YouTubeNoteReaderPlugin extends Plugin {
   }
 
   private async persistData(): Promise<void> {
-    await this.saveData({ settings: this.settings, latestJob: this.data.latestJob, taskHistory: this.data.taskHistory, historyImported: this.data.historyImported });
+    this.saveTail = this.saveTail.catch(() => undefined).then(() => this.saveData({ settings: this.settings, latestJob: this.data.latestJob, jobs: this.data.jobs, taskHistory: this.data.taskHistory, historyImported: this.data.historyImported }));
+    await this.saveTail;
   }
 
   private async openNote(absolutePath: string): Promise<void> {

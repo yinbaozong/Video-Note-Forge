@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "YouTube 阅读器",
-  "version": "4.2.0",
-  "description": "把当前 YouTube 视频交给 Obsidian 的 YouTube Note Reader 插件生成学习笔记。",
+  "name": "视学工坊 · Video Note Forge",
+  "version": "4.3.0",
+  "description": "把 YouTube 和 Bilibili 视频整理成带字幕、封面与关键截图的 Obsidian 中文学习笔记。",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlqhZ9hvhPj9jo1b+K5caCPFvqUQMOVbBOF43csw0SAKc0o9TNr3FtbmhUGixme7DjHG6nO6PEAJb8K5typIThpnugWA8ZfJ8Bzt51rk/dXGJxA8OH/Jw3RZZcrmCHO+CR9IOVJ+t0f131cYHX4x5KE6MIf2wiyiLXNt3eubV2IIbF4J/uwM5miZts390j8PRu0Mjd5RXGA2F0VNAjB4uh53aXxrvO2RbbLlleSY8GFoBhPQAZRGAeIsw0JYgQ5/AJ4FxTdX0yclXwD/TLugnLwWVAoFkJTU8yzZiy9yVS0WHHb3tIM4MBSdSYHNhpnfNNmiwVezLxD+3jKs9f2rH0wIDAQAB",
   "permissions": ["cookies", "storage", "tabs", "scripting"],
-  "host_permissions": ["https://*.youtube.com/*", "https://youtu.be/*", "http://127.0.0.1:32191/*"],
+  "host_permissions": ["https://*.youtube.com/*", "https://youtu.be/*", "https://*.bilibili.com/*", "http://127.0.0.1:32191/*"],
   "background": {"service_worker": "service_worker.js"},
   "icons": {
     "16": "icons/icon16.png",
@@ -14,7 +14,7 @@
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "生成 YouTube 学习笔记",
+    "default_title": "视学工坊：生成视频学习笔记",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",

@@ -42,5 +42,6 @@ test("caption diagnostics retain branch counts without subtitle text or signed U
   assert.equal(summary.status, "page_not_ready");
   assert.equal(summary.rendered?.hosts, 0);
   assert.equal(summary.native?.diagnostic, "caption_http_403");
+  assert.equal(summary.native?.count, 0);
   assert.doesNotMatch(JSON.stringify(summary), /signed-url|secret|cookie|PRIVATE/);
 });

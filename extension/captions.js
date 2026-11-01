@@ -1,6 +1,5 @@
 // Runs in the current YouTube page; no cookies or signed caption URLs leave it.
 async function collectPageCaptions(expectedId) {
-  const deadline = Date.now() + 14000;
   const currentId = () => new URL(location.href).searchParams.get("v") || location.pathname.split("/")[2];
   if (currentId() !== expectedId) return { status: "video_mismatch" };
   const player = document.querySelector("#movie_player");
@@ -80,6 +79,7 @@ async function collectPageCaptions(expectedId) {
   const original = tracks.find(t => t.languageCode === response.microformat?.playerMicroformatRenderer?.defaultAudioLanguage)
     || tracks.find(t => t.kind === "asr") || tracks[0];
   let diagnostic = tracks.length ? "caption_download_failed" : "tracks_not_exposed";
+  let entryCount = 0;
   if (original?.baseUrl) {
     try {
       const url = new URL(original.baseUrl);
@@ -88,31 +88,27 @@ async function collectPageCaptions(expectedId) {
       const result = await fetch(url, { credentials: "include", signal: AbortSignal.timeout(5000) });
       diagnostic = `caption_http_${result.status}`;
       if (result.ok) {
-        const payload = await result.json();
-        const entries = (payload.events || []).filter(e => e.segs).map(e => ({
+        const text = typeof result.text === "function" ? await result.text() : undefined;
+        if (text === "") diagnostic = "caption_response_empty";
+        const payload = text === undefined ? await result.json() : text.trim() ? JSON.parse(text) : {};
+        const entries = (Array.isArray(payload.events) ? payload.events : []).filter(e => Array.isArray(e.segs)).map(e => ({
           start: e.tStartMs / 1000, end: (e.tStartMs + (e.dDurationMs || 0)) / 1000,
           text: e.segs.map(s => s.utf8 || "").join("").trim(),
         }));
+        entryCount = entries.length;
+        if (!entries.length && text !== "") diagnostic = "caption_events_empty";
+        else if (entries.length) diagnostic = "caption_coverage_incomplete";
         const ready = finish(entries, original.languageCode, "browser:youtube-captions");
         if (ready) return ready;
       }
-    } catch { /* The native transcript panel uses YouTube's own request context. */ }
-  }
-  document.querySelector("ytd-watch-metadata #description-inline-expander #expand")?.click();
-  let clicked = false;
-  while (Date.now() < deadline && currentId() === expectedId) {
-    const translatorReady = translatorModelTranscript();
-    if (translatorReady) return translatorReady;
-    if (!clicked) {
-      const button = document.querySelector("ytd-video-description-transcript-section-renderer button");
-      if (button) { button.click(); clicked = true; }
+    } catch (error) {
+      diagnostic = error?.name === "SyntaxError" ? "caption_json_invalid"
+        : error?.name === "TimeoutError" || error?.name === "AbortError" ? "caption_request_timeout" : "caption_request_failed";
     }
-    const ready = panelTranscript();
-    if (ready) return ready;
-    await new Promise(resolve => setTimeout(resolve, 250));
   }
-  return { status: clicked ? "transcript_incomplete" : "page_not_ready", diagnostic, video_id: expectedId,
-    entry_count: document.querySelectorAll("ytd-transcript-segment-renderer").length };
+  const ready = translatorModelTranscript() || panelTranscript();
+  if (ready) return ready;
+  return { status: "transcript_incomplete", diagnostic, video_id: expectedId, entry_count: entryCount };
 }
 
 // Transcript YouTube 1.0.8 used a closed custom element; 1.0.10 uses an open div.
