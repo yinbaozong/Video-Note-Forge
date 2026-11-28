@@ -2,19 +2,20 @@
 
 把 YouTube、Bilibili 视频整理为适合 Obsidian 长期学习的中文笔记，保留独立 SRT、视频封面和与讲解对应的关键截图。
 
-**当前版本：v4.3.0** · [完整示例：ScanRuler](docs/examples/scanruler.md) · [发布说明](docs/releases/v4.3.0.md)
+**当前版本：v4.3.1** · [完整示例：ScanRuler](docs/examples/scanruler.md) · [发布说明](docs/releases/v4.3.1.md)
 
-> **最近更新：2026-11-29 01:50（GMT+8）** · 提交 `e1998d3`
+> **最近更新：2026-11-29 01:57（GMT+8）** · 源码提交 `e1998d3`、`4bfe652`
 >
 > - 无字幕视频接入 **DeepSeek 云端 ASR**：按静音点切分为 ≤110 秒片段、并发识别，再把纯文本回填成段级时间戳；复用 Obsidian 里已保存的 API Key，无需重新填写。
 > - Chrome 弹窗新增「**无字幕启用 ASR**」按钮：跳过字幕探测，直接下载音频识别；字幕失败后的「允许 ASR 并重试」也走同一条路径。
 > - Obsidian 插件新增「**ASR 引擎**」设置：云端 / 本地 / 关闭，默认云端；本地 `faster-whisper` 仍是可选依赖。
 > - 终稿文件名不再附带 `[视频ID]`；同名冲突改用 `(2)`、`(3)` 数字后缀，避免覆盖已有笔记。
 > - 修复 Windows 子进程超时分支缺少 `import os` 导致的误报，以及抽帧依赖丢失后 `yt-dlp` 不可用的环境问题。
+> - 发布 **v4.3.1** 完整阅读器包与仅 Skill 包；升级后请重新加载 Chrome 扩展和 Obsidian 插件。
 >
-> 详细边界见[字幕采集排查](docs/caption-capture.md)。
+> 详细边界见[发布说明](docs/releases/v4.3.1.md)和[字幕采集排查](docs/caption-capture.md)。
 
-当前源码为 **v4.3.0开发预览**，展示名改为“视学工坊”；插件ID与配置不变。新增Bilibili普通投稿/分P适配及两个任务并行，真实跨平台双文章生成验收尚未完成，详见[版本说明](docs/releases/v4.3.0.md)。下方安装和使用步骤继续适用，旧名称对应同一插件。
+当前源码为 **v4.3.1开发预览**，展示名改为“视学工坊”；插件ID与配置不变。新增Bilibili普通投稿/分P适配及两个任务并行，真实跨平台双文章生成验收尚未完成，详见[版本说明](docs/releases/v4.3.1.md)。下方安装和使用步骤继续适用，旧名称对应同一插件。
 
 术语表现在同时保留缩写与全称，例如：视觉语言动作模型｜**VLA**｜**Vision-Language-Action**｜结合视觉、语言与动作的模型。没有通用缩写的术语填“—”，不编造。
 
@@ -55,7 +56,7 @@ ffmpeg -version
 node --version
 ```
 
-完整发布包 `youtube-reader-chrome-obsidian-v4.3.0.zip` 含编译好的插件；普通安装不需要 npm。使用源码且缺少编译产物时，安装器会用 npm 安装并构建插件。
+完整发布包 `youtube-reader-chrome-obsidian-v4.3.1.zip` 含编译好的插件；普通安装不需要 npm。使用源码且缺少编译产物时，安装器会用 npm 安装并构建插件。
 
 ### 2. 安装到 Vault
 
@@ -125,8 +126,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\verify_install.ps1 -Vault "D:
 
 失败时先查看具体阶段与错误；通过“复制诊断日志”定位本地日志，分享前检查隐私。不要把字幕下载失败直接理解为视频没有字幕，也不要发布 Cookie、API Key 或整份私人 Vault。
 
-仅 Skill 用户可选择 `youtube-transcript-skill-v4.3.0.zip`，按 [SKILL.md](SKILL.md) 调用既有脚本；保留可选 OpenCode 入口，但不包含完整阅读器的浏览器同步与任务界面。
+仅 Skill 用户可选择 `youtube-transcript-skill-v4.3.1.zip`，按 [SKILL.md](SKILL.md) 调用既有脚本；保留可选 OpenCode 入口，但不包含完整阅读器的浏览器同步与任务界面。
 
 ## 更多
 
-[版本变化与验证边界](docs/releases/v4.3.0.md) · [完整学习笔记示例](docs/examples/scanruler.md) · [架构](docs/architecture-v4.md) · [MIT License](LICENSE)
+[版本变化与验证边界](docs/releases/v4.3.1.md) · [完整学习笔记示例](docs/examples/scanruler.md) · [架构](docs/architecture-v4.md) · [MIT License](LICENSE)

@@ -179,7 +179,7 @@ export class JobManager {
           ...settings,
           current_model: settings.model,
           current_vault: this.options.vaultBasePath,
-          plugin_version: "4.3.0",
+          plugin_version: "4.3.1",
           api_key_configured: hasApiKey(this.options.app),
         },
       };

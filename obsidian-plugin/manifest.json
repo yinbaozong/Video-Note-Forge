@@ -1,7 +1,7 @@
 {
   "id": "youtube-note-reader",
   "name": "视学工坊 · Video Note Forge",
-  "version": "4.3.0",
+  "version": "4.3.1",
   "minAppVersion": "1.11.4",
   "description": "Turn YouTube and Bilibili videos into illustrated Chinese learning notes, with isolated concurrent tasks.",
   "author": "YouTube Note Forge",

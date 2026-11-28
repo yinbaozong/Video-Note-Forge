@@ -101,6 +101,7 @@ try {
         'requirements-asr.txt',
         'references\note-contract.md',
         'scripts\deduplicate_transcript.py',
+        'scripts\cloud_asr.py',
         'scripts\extract_frames.py',
         'scripts\extract_transcript.py',
         'scripts\validate_note.py',
@@ -131,6 +132,7 @@ try {
         'requirements-asr.txt',
         'references\note-contract.md',
         'scripts\deduplicate_transcript.py',
+        'scripts\cloud_asr.py',
         'scripts\extract_frames.py',
         'scripts\extract_transcript.py',
         'scripts\install.ps1',
@@ -139,6 +141,7 @@ try {
         'scripts\uninstall.ps1',
         'scripts\validate_note.py',
         'scripts\verify_install.ps1',
+        'scripts\verify_player_capture.cjs',
         'scripts\video_common.py',
         'scripts\bilibili_source.py',
         'scripts\video_note.py'

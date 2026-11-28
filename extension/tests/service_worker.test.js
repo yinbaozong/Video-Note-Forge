@@ -33,7 +33,7 @@ function createWorker(fetchImpl, capture, initialJobState) {
       getAll: async ({ domain }) => [{ domain: `.${domain}`, name: domain === "bilibili.com" ? "SESSDATA" : "SID", path: "/", value: "test" }],
     },
     runtime: {
-      getManifest: () => ({ version: "4.3.0" }),
+      getManifest: () => ({ version: "4.3.1" }),
       id: "abcdefghijklmnopabcdefghijklmnop",
       onMessage: { addListener: (value) => { listener = value; } },
     },
@@ -302,7 +302,7 @@ test("start job marks active, health, and RPC requests with the extension identi
   const worker = createWorker(async (url, options = {}) => {
     requests.push({ url, options });
     if (new URL(url).pathname === "/active") return jsonResponse({ type: "status", status: "idle" });
-    if (url.endsWith("/health")) return jsonResponse({ status: "ok", version: "4.3.0", current_vault: "C:\\Vault" });
+    if (url.endsWith("/health")) return jsonResponse({ status: "ok", version: "4.3.1", current_vault: "C:\\Vault" });
     return jsonResponse({
       type: "accepted",
       status: "running",
@@ -318,20 +318,20 @@ test("start job marks active, health, and RPC requests with the extension identi
   for (const request of requests) {
     assert.equal(
       new Headers(request.options.headers).get("X-YouTube-Reader-Client"),
-      "abcdefghijklmnopabcdefghijklmnop@4.3.0"
+      "abcdefghijklmnopabcdefghijklmnop@4.3.1"
     );
   }
 });
 
 test("settings never report connected when the authenticated RPC is rejected", async () => {
   const worker = createWorker(async (url) => {
-    if (url.endsWith("/health")) return jsonResponse({ status: "ok", version: "4.3.0" });
+    if (url.endsWith("/health")) return jsonResponse({ status: "ok", version: "4.3.1" });
     return jsonResponse({
       type: "error",
       status: "error",
       code: "EXTENSION_CLIENT_REJECTED",
       message: "Chrome 扩展请求未通过本地连接校验。",
-      plugin_version: "4.3.0",
+      plugin_version: "4.3.1",
     }, 403);
   });
 
