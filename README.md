@@ -4,6 +4,16 @@
 
 **当前版本：v4.3.0** · [完整示例：ScanRuler](docs/examples/scanruler.md) · [发布说明](docs/releases/v4.3.0.md)
 
+> **最近更新：2026-11-29 01:50（GMT+8）** · 提交 `e1998d3`
+>
+> - 无字幕视频接入 **DeepSeek 云端 ASR**：按静音点切分为 ≤110 秒片段、并发识别，再把纯文本回填成段级时间戳；复用 Obsidian 里已保存的 API Key，无需重新填写。
+> - Chrome 弹窗新增「**无字幕启用 ASR**」按钮：跳过字幕探测，直接下载音频识别；字幕失败后的「允许 ASR 并重试」也走同一条路径。
+> - Obsidian 插件新增「**ASR 引擎**」设置：云端 / 本地 / 关闭，默认云端；本地 `faster-whisper` 仍是可选依赖。
+> - 终稿文件名不再附带 `[视频ID]`；同名冲突改用 `(2)`、`(3)` 数字后缀，避免覆盖已有笔记。
+> - 修复 Windows 子进程超时分支缺少 `import os` 导致的误报，以及抽帧依赖丢失后 `yt-dlp` 不可用的环境问题。
+>
+> 详细边界见[字幕采集排查](docs/caption-capture.md)。
+
 当前源码为 **v4.3.0开发预览**，展示名改为“视学工坊”；插件ID与配置不变。新增Bilibili普通投稿/分P适配及两个任务并行，真实跨平台双文章生成验收尚未完成，详见[版本说明](docs/releases/v4.3.0.md)。下方安装和使用步骤继续适用，旧名称对应同一插件。
 
 术语表现在同时保留缩写与全称，例如：视觉语言动作模型｜**VLA**｜**Vision-Language-Action**｜结合视觉、语言与动作的模型。没有通用缩写的术语填“—”，不编造。
@@ -55,7 +65,7 @@ node --version
 powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Vault "D:\Notes\MyVault"
 ```
 
-安装器安装 `requirements.txt` 中的 Python 依赖（含 yt-dlp 浏览器指纹支持），并部署插件与 Skill。默认不安装语音识别；需要时在上述命令末尾追加 `-InstallAsr`。
+安装器安装 `requirements.txt` 中的 Python 依赖（含 yt-dlp 浏览器指纹支持），并部署插件与 Skill。默认云端 ASR 不需要本地模型，只需在插件里配置 DeepSeek API Key；需要本地 `faster-whisper` 时，在上述命令末尾追加 `-InstallAsr`。
 
 重启 Obsidian，在“设置 → 第三方插件”启用 **YouTube Note Reader**。插件位于 `<Vault>\.obsidian\plugins\youtube-note-reader`，Skill 位于 `<Vault>\.obsidian\skills\youtube-transcript`。
 
@@ -85,11 +95,11 @@ API Key 保存在 Obsidian SecretStorage，Chrome 不读取密钥。验证会发
 ## 使用
 
 1. 保持目标 Vault 与插件开启，在 Chrome 登录 YouTube 并打开视频。
-2. 按需在插件设置中选择标准学习笔记、详细教程或通俗讲解，填写自定义要求，决定是否允许 AI 延伸解读。
-3. 点击 **YouTube 阅读器 → 生成学习笔记**。一次处理一个视频，关闭弹窗不影响后台任务。
+2. 按需在插件设置中选择标准学习笔记、详细教程或通俗讲解，填写自定义要求，决定是否允许 AI 延伸解读，并选择「ASR 引擎」（云端 / 本地 / 关闭）。
+3. 点击 **YouTube 阅读器 → 生成学习笔记**；没有字幕或不想等字幕探测时，直接点「**无字幕启用 ASR**」。一次处理一个视频，关闭弹窗不影响后台任务。
 4. 完成后点击“在 Obsidian 打开”；任务中心可搜索历史笔记并打开原视频。
 
-流程为字幕与素材提取、文章规划、定点抽帧、写作、校验。已有完整页面文字稿可复用；没有可用字幕时不会自动开启 ASR。只有显式点击“允许 ASR 并重试”才下载音频并进行本地识别，需要事先安装可选依赖。
+流程为字幕与素材提取、文章规划、定点抽帧、写作、校验。已有完整页面文字稿可复用。没有可用字幕且 ASR 引擎不是“关闭”时，会用已保存的 Key 走云端识别；也可以直接点「无字幕启用 ASR」，或在字幕失败后点「允许 ASR 并重试」。云端 ASR 会下载音频并按 ≤110 秒切片，时间戳为段级估算，费用以服务商为准（DeepSeek 当前约 0.39 元/小时）；本地识别仍需事先用 `-InstallAsr` 安装可选依赖。
 
 页面采集不会自动展开描述或文字稿，也不会自动点击播放控件；在原有15秒总预算内观察已加载的字幕面板。字幕问题的已知原因和本地修复验证范围见[字幕采集排查](docs/caption-capture.md)。
 
