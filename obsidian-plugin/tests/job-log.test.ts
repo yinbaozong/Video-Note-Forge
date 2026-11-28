@@ -36,6 +36,7 @@ test("caption diagnostics retain branch counts without subtitle text or signed U
     diagnostics: {
       rendered: { status: "panel_unavailable", diagnostic: { hosts: 0, rows: 0, secret: "cookie" } },
       native: { status: "page_not_ready", diagnostic: "caption_http_403", entry_count: 0 },
+      player: { status: "player_observer_missing", diagnostic: { count: 0, url: "PRIVATE" } },
     },
     entries: [{ start: 0, text: "PRIVATE SUBTITLE" }],
   });
@@ -43,5 +44,6 @@ test("caption diagnostics retain branch counts without subtitle text or signed U
   assert.equal(summary.rendered?.hosts, 0);
   assert.equal(summary.native?.diagnostic, "caption_http_403");
   assert.equal(summary.native?.count, 0);
+  assert.equal(summary.player?.status, "player_observer_missing");
   assert.doesNotMatch(JSON.stringify(summary), /signed-url|secret|cookie|PRIVATE/);
 });

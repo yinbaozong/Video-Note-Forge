@@ -54,7 +54,11 @@ python .obsidian/skills/youtube-transcript/scripts/validate_note.py "<finished-n
 
 Never respond to a failure by running another downloader, a browser, Puppeteer, Chrome/Edge cookie extraction, a web search, an audio recording, or a second attempt. The only controlled retry is inside the scripts: one last-known-good Cookie check and one video-stream URL refresh during targeted frame extraction.
 
-ASR is disabled by default. Use `--allow-asr` only if the user explicitly accepts audio download and slower processing.
+ASR is disabled by default. Use `--allow-asr` only if the user explicitly accepts audio download and slower processing. The Obsidian plugin's `asrEngine` setting (cloud / local / off) is itself that consent: anything other than `off` passes `--allow-asr` and injects the saved API Key as `DEEPSEEK_API_KEY` for the Python child process. `--force-asr` additionally skips subtitle probing and browser transcript capture; the extension's direct ASR action sends this flag when the user starts a job that way.
+
+- `--asr-engine cloud` (default): `scripts/cloud_asr.py` cuts the audio at silence points into <=110s Ogg Opus slices, uploads them concurrently to `POST https://api.deepseek.com/v1/tools/asr`, and rebuilds approximate sentence-level timestamps because the API returns only plain text. About 0.39 CNY per audio hour while discounted. Requires a DeepSeek API Key; no local model download.
+- `--asr-engine local`: uses `faster-whisper`, which is an optional dependency in `requirements-asr.txt` and is NOT part of `requirements.txt`. Installing the main requirements alone leaves local ASR unusable.
+- Cloud ASR timestamps are estimated from text length inside each slice, not word-level timings. Frame plans still work, but screenshot times are accurate to the slice/sentence level rather than to the second.
 
 ## Visual requirements
 

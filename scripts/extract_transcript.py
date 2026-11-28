@@ -5,7 +5,7 @@ Extract video learning material for Obsidian.
 The pipeline is intentionally layered:
 1. Fetch metadata with yt-dlp.
 2. Prefer platform subtitles/captions.
-3. Optionally run local ASR only when explicitly requested.
+3. Optionally run cloud (DeepSeek) or local ASR only when explicitly requested.
 4. Save a cover and write an Obsidian Markdown source note.
 
 Targeted article screenshots are handled by extract_frames.py after an agent
@@ -20,6 +20,7 @@ import html
 import hashlib
 import json
 import math
+import os
 import re
 import secrets
 import shutil
@@ -758,14 +759,49 @@ def download_audio(runner: YtDlp, url: str, tmp_dir: Path) -> Path:
     return max(candidates, key=lambda p: p.stat().st_size)
 
 
-def transcribe_audio(audio_path: Path, model_name: str) -> tuple[list[TranscriptEntry], str]:
+def transcribe_audio(
+    audio_path: Path,
+    model_name: str,
+    *,
+    engine: str = "cloud",
+    duration: float = 0.0,
+    deadline: Deadline | None = None,
+    work_dir: Path | None = None,
+    concurrency: int = 6,
+) -> tuple[list[TranscriptEntry], str]:
+    if engine == "cloud":
+        from cloud_asr import transcribe_cloud
+
+        ffmpeg = resolve_ffmpeg()
+        if not ffmpeg:
+            raise PipelineError(
+                "ASR_FFMPEG_MISSING",
+                "materials",
+                "云端 ASR 需要 ffmpeg 切分音频，但本机没有找到。",
+                action="请运行 pip install imageio-ffmpeg，或把 ffmpeg 加入 PATH。",
+            )
+        segments, source = transcribe_cloud(
+            audio_path,
+            ffmpeg=ffmpeg,
+            work_dir=work_dir or audio_path.parent,
+            duration=duration,
+            api_base=os.environ.get("DEEPSEEK_API_BASE", ""),
+            deadline=deadline,
+            concurrency=concurrency,
+        )
+        return (
+            [TranscriptEntry(start=seg.start, end=seg.end, text=seg.text) for seg in segments],
+            source,
+        )
+
     try:
         from faster_whisper import WhisperModel  # type: ignore
     except Exception as exc:
         raise RuntimeError(
             "No subtitles were available and faster-whisper is not installed.\n"
-            "Install the ASR fallback with:\n"
-            "  python -m pip install faster-whisper imageio-ffmpeg\n"
+            "Install the local ASR fallback with:\n"
+            "  python -m pip install -r requirements-asr.txt\n"
+            "Or switch to cloud ASR with --asr-engine cloud.\n"
             f"Import error: {exc}"
         ) from exc
 
@@ -1713,9 +1749,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--proxy", help="Proxy URL passed to yt-dlp")
     parser.add_argument("--langs", default=DEFAULT_LANGS, help="Comma-separated subtitle language priority")
     parser.add_argument("--browser-transcript", help="Validated current-page captions exported by the Chrome extension")
-    parser.add_argument("--allow-asr", action="store_true", help="Explicitly allow slower audio download and local ASR")
+    parser.add_argument("--allow-asr", action="store_true", help="Explicitly allow audio download and ASR fallback")
     parser.add_argument("--force-asr", action="store_true", help="Skip platform subtitles and run ASR; requires --allow-asr")
-    parser.add_argument("--asr-model", default="base", help="faster-whisper model name")
+    parser.add_argument("--asr-engine", choices=("cloud", "local"), default="cloud", help="ASR backend: DeepSeek cloud (default) or local faster-whisper")
+    parser.add_argument("--asr-concurrency", type=int, default=6, help="Concurrent cloud ASR requests, 1-8 (default 6)")
+    parser.add_argument("--asr-model", default="base", help="faster-whisper model name, used by --asr-engine local")
     parser.add_argument("--deadline", type=int, default=300, help="Total material extraction deadline in seconds")
     parser.add_argument("--keep-temp", action="store_true", help="Keep temporary downloaded audio only when ASR was requested")
     parser.add_argument("--self-test", action="store_true", help="Create a local sample note and SRT without platform access")
@@ -1725,6 +1763,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         parser.error("url is required unless --self-test or --version is used")
     if args.force_asr and not args.allow_asr:
         parser.error("--force-asr requires explicit --allow-asr")
+    if not 1 <= args.asr_concurrency <= 8:
+        parser.error("--asr-concurrency must be between 1 and 8")
     if args.deadline < 30:
         parser.error("--deadline must be at least 30 seconds")
     return args
@@ -1845,8 +1885,17 @@ def main(argv: list[str] | None = None) -> int:
             print("No usable subtitles found; downloading audio for ASR fallback...")
             emit_progress("materials", "正在下载 ASR 音频（最多 120 秒）。", percent=18)
             audio_path = download_audio(runner, args.url, tmp_dir)
-            emit_progress("materials", "音频已下载，正在本地语音识别。", percent=20)
-            transcript_entries, transcript_source = transcribe_audio(audio_path, args.asr_model)
+            engine_label = "云端语音识别（DeepSeek ASR）" if args.asr_engine == "cloud" else "本地语音识别（faster-whisper）"
+            emit_progress("materials", f"音频已下载，正在{engine_label}。", percent=20)
+            transcript_entries, transcript_source = transcribe_audio(
+                audio_path,
+                args.asr_model,
+                engine=args.asr_engine,
+                duration=float(metadata.get("duration") or 0),
+                deadline=deadline,
+                work_dir=tmp_dir,
+                concurrency=args.asr_concurrency,
+            )
             transcript_language = transcript_source.split(":")[-1]
 
         if not transcript_entries:

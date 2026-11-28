@@ -12,5 +12,9 @@ youtube-auth.cookies.txt
 *.lastgood
 chrome-auth-profile/
 
+# Project Cairn project knowledge stays local; reusable conclusions graduate
+# explicitly to the private Obsidian knowledge base after human confirmation.
+/cairn/
+
 .DS_Store
 Thumbs.db

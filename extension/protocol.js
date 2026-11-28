@@ -35,6 +35,7 @@
     resume_from: "",
     log_path: "",
     allow_asr: false,
+    force_asr: false,
     caption_diagnostic: "",
     writing_style: "standard",
     topic: ""
@@ -68,7 +69,7 @@
     return `${extensionId}@${version}`;
   }
 
-  function buildStartPayload({ requestId, url, title, cookies, resume = false, allowAsr = false }) {
+  function buildStartPayload({ requestId, url, title, cookies, resume = false, allowAsr = false, forceAsr = false }) {
     return {
       type: "start_job",
       request_id: requestId,
@@ -76,7 +77,8 @@
       video_title: title,
       cookies,
       resume: Boolean(resume),
-      allow_asr: Boolean(allowAsr)
+      allow_asr: Boolean(allowAsr),
+      force_asr: Boolean(forceAsr)
     };
   }
 
@@ -114,6 +116,7 @@
     };
     if (message.code !== undefined) patch.code = message.code || "";
     if (message.allow_asr !== undefined) patch.allow_asr = Boolean(message.allow_asr);
+    if (message.force_asr !== undefined) patch.force_asr = Boolean(message.force_asr);
     if (message.can_resume !== undefined) patch.can_resume = Boolean(message.can_resume);
     for (const key of ["video_title", "video_url", "output_dir", "draft_path", "caption_diagnostic", "writing_style", "topic", "resume_from", "log_path"]) {
       if (message[key] !== undefined) patch[key] = message[key] || "";

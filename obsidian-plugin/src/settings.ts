@@ -18,6 +18,7 @@ export interface YouTubeReaderSettings {
   writingStyle: "standard" | "detailed" | "plain";
   customWritingInstructions: string;
   allowAiExtensions: boolean;
+  asrEngine: "cloud" | "local" | "off";
 }
 
 export function defaultSettings(vaultBasePath: string): YouTubeReaderSettings {
@@ -31,6 +32,7 @@ export function defaultSettings(vaultBasePath: string): YouTubeReaderSettings {
     writingStyle: "standard",
     customWritingInstructions: "",
     allowAiExtensions: true,
+    asrEngine: "cloud",
   };
 }
 
@@ -179,6 +181,20 @@ export class YouTubeReaderSettingTab extends PluginSettingTab {
         .setValue(this.controller.settings.autoOpenNote)
         .onChange(async (value) => {
           this.controller.settings.autoOpenNote = value;
+          await this.controller.saveSettings();
+        }));
+
+    new Setting(containerEl).setName("无字幕时的语音识别").setHeading();
+    new Setting(containerEl)
+      .setName("ASR 引擎")
+      .setDesc("选择“云端”即视为允许下载音频并调用 DeepSeek ASR（复用上方 API Key，按音频时长计费，约 0.39 元/小时）；“本地”需自行安装 faster-whisper；“关闭”则在无字幕时直接报错。")
+      .addDropdown((dropdown) => dropdown
+        .addOption("cloud", "云端 DeepSeek ASR（推荐）")
+        .addOption("local", "本地 faster-whisper")
+        .addOption("off", "关闭，不使用 ASR")
+        .setValue(this.controller.settings.asrEngine || "cloud")
+        .onChange(async (value) => {
+          this.controller.settings.asrEngine = value as YouTubeReaderSettings["asrEngine"];
           await this.controller.saveSettings();
         }));
 

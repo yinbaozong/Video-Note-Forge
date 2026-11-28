@@ -1,7 +1,8 @@
 // Runs in the current YouTube page; no cookies or signed caption URLs leave it.
-async function collectPageCaptions(expectedId) {
+async function collectPageCaptions(expectedId, { cacheOnly = false } = {}) {
   const currentId = () => new URL(location.href).searchParams.get("v") || location.pathname.split("/")[2];
   if (currentId() !== expectedId) return { status: "video_mismatch" };
+  if (document.querySelector("#movie_player.ad-showing")) return { status: "ad_playing" };
   const player = document.querySelector("#movie_player");
   const liveResponse = player?.getPlayerResponse?.();
   const response = liveResponse?.videoDetails?.videoId === expectedId ? liveResponse : window.ytInitialPlayerResponse || {};
@@ -67,10 +68,22 @@ async function collectPageCaptions(expectedId) {
     }
     return null;
   }
+  const cachedTracks = window.__videoNoteForgeCaptionsV1?.tracks;
+  if (Array.isArray(cachedTracks)) {
+    const selectedLanguage = player?.getOption?.("captions", "track")?.languageCode;
+    const tracks = cachedTracks.filter(track => track.video_id === expectedId && Array.isArray(track.entries));
+    tracks.sort((a, b) => Number(b.language === selectedLanguage) - Number(a.language === selectedLanguage)
+      || Number(a.translated) - Number(b.translated));
+    for (const track of tracks) {
+      const ready = finish(track.entries, track.language, "browser:youtube-player-response");
+      if (ready) return ready;
+    }
+  }
   const translatorModel = translatorModelTranscript();
   if (translatorModel) return translatorModel;
   const existing = panelTranscript();
   if (existing) return existing;
+  if (cacheOnly) return { status: cachedTracks ? "player_cache_unavailable" : "player_observer_missing" };
   let tracks = response.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
   if (!tracks.length) {
     const refreshed = player?.getPlayerResponse?.() || {};

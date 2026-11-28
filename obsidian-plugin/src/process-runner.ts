@@ -27,6 +27,7 @@ export interface RunScriptOptions {
   cwd: string;
   signal: AbortSignal;
   timeoutMs: number;
+  env?: Record<string, string>;
   onProgress?: (progress: ScriptProgress) => void | Promise<void>;
 }
 
@@ -36,7 +37,7 @@ export class PythonScriptRunner {
   async run(python: string, script: string, args: string[], options: RunScriptOptions): Promise<ScriptRunResult> {
     if (this.child) throw new Error("PROCESS_BUSY: 已有 Skill 脚本正在运行。");
     const progressPath = path.join(os.tmpdir(), `youtube-note-reader-${crypto.randomUUID()}.jsonl`);
-    const environment = { ...process.env, YOUTUBE_NOTE_PROGRESS_FILE: progressPath };
+    const environment = { ...process.env, ...(options.env || {}), YOUTUBE_NOTE_PROGRESS_FILE: progressPath };
     const child = spawn(python, [script, ...args], {
       cwd: options.cwd,
       env: environment,

@@ -1,2 +1,5 @@
+# Optional LOCAL ASR engine only (--asr-engine local).
+# The default cloud engine (--asr-engine cloud) needs no extra packages:
+# it uses the standard library plus ffmpeg and the API Key already saved in Obsidian.
 -r requirements.txt
 faster-whisper>=1.1.0

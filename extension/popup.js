@@ -8,6 +8,7 @@ const progress = document.getElementById("progress");
 const progressText = document.getElementById("progressText");
 const timeline = document.getElementById("timeline");
 const start = document.getElementById("start");
+const startAsr = document.getElementById("startAsr");
 const resume = document.getElementById("resume");
 const retryAsr = document.getElementById("retryAsr");
 const cancel = document.getElementById("cancel");
@@ -90,6 +91,8 @@ function render(state) {
   progressText.textContent = percent + "%";
   renderTimeline(stage, state.status);
   start.disabled = running;
+  startAsr.hidden = running || canRetryAsr;
+  startAsr.disabled = running;
   resume.hidden = !shouldOfferResume(state);
   resume.textContent = state.resume_from === "writing" || state.code === "MODEL_TIMEOUT"
     ? "继续写作（复用素材）"
@@ -144,6 +147,19 @@ start.addEventListener("click", async () => {
   finally { starting = false; }
 });
 
+startAsr.addEventListener("click", async () => {
+  starting = true;
+  refreshSequence += 1;
+  startAsr.disabled = true;
+  statusNode.textContent = "已选择无字幕 ASR，正在启动当前视频…";
+  try {
+    render(await send({ type: "start_job", resume: false, allow_asr: true, force_asr: true }));
+  } finally {
+    starting = false;
+    startAsr.disabled = false;
+  }
+});
+
 resume.addEventListener("click", async () => {
   resume.disabled = true;
   try {
@@ -164,7 +180,8 @@ retryAsr.addEventListener("click", async () => {
       url: currentVideoUrl,
       title: currentVideoTitle,
       resume: true,
-      allow_asr: true
+      allow_asr: true,
+      force_asr: true
     }));
   } finally {
     starting = false;

@@ -39,3 +39,26 @@ test("loaded panels avoid native requests and cancellation stops polling", async
   assert.equal((await captureCaptions(options)).status, "ok");
   assert.equal((await captureCaptions({ ...options, isCurrent: () => false })).status, "capture_cancelled");
 });
+
+test("player response arriving during capture is used without redownloading captions", async () => {
+  let native = 0;
+  let player = 0;
+  const result = await captureCaptions({ ...clock(),
+    readRendered: async () => ({ status: "panel_unavailable", diagnostic: { hosts: 0 } }),
+    readNative: async () => { native++; return { status: "transcript_incomplete", diagnostic: "caption_response_empty" }; },
+    readPlayer: async () => ++player < 2 ? { status: "player_cache_unavailable" }
+      : { status: "ok", source: "browser:youtube-player-response" },
+  });
+  assert.equal(result.status, "ok");
+  assert.equal(native, 1);
+  assert.equal(player, 2);
+});
+
+test("failed capture reports whether the player observer was actually installed", async () => {
+  const result = await captureCaptions({ ...clock(), budgetMs: 500,
+    readRendered: async () => ({ status: "panel_unavailable" }),
+    readNative: async () => ({ status: "transcript_incomplete", diagnostic: "caption_response_empty" }),
+    readPlayer: async () => ({ status: "player_observer_missing" }),
+  });
+  assert.equal(result.diagnostics.player.status, "player_observer_missing");
+});

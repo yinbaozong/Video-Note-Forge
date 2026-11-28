@@ -96,6 +96,25 @@ test("rendered transcript goes straight to Skill payload without native download
   assert.equal(submitted.allow_asr, false);
 });
 
+test("forced ASR skips caption capture and submits force_asr to the plugin", async () => {
+  let submitted;
+  let captureCalls = 0;
+  const worker = createWorker(async (url, options = {}) => {
+    if (new URL(url).pathname === "/active") return jsonResponse({ status: "idle" });
+    if (url.endsWith("/health")) return jsonResponse({ status: "ok" });
+    submitted = JSON.parse(options.body);
+    return jsonResponse({ type: "accepted", status: "running" });
+  }, async () => {
+    captureCalls += 1;
+    throw Error("forced ASR must not read page captions");
+  });
+  await worker.send({ type: "start_job", force_asr: true });
+  assert.equal(submitted.allow_asr, true);
+  assert.equal(submitted.force_asr, true);
+  assert.equal(submitted.browser_transcript, undefined);
+  assert.equal(captureCalls, 0);
+});
+
 test("Bilibili submits selected part and only Bilibili cookies, without YouTube caption injection", async () => {
   let submitted;
   const worker = createWorker(async (url, options = {}) => {
@@ -151,13 +170,38 @@ test("failed capture keeps both rendered-panel and native diagnostics", async ()
     return jsonResponse({ type: "accepted", status: "running" });
   }, async options => [{ result: options.world === "ISOLATED"
     ? { status: "panel_unavailable", diagnostic: { hosts: 1, readable_roots: 0 } }
+    : options.args[1]?.cacheOnly ? { status: "player_cache_unavailable" }
     : { status: "transcript_incomplete", diagnostic: "caption_http_200", entry_count: 4 } }]);
 
   await worker.send({ type: "start_job" });
   assert.deepEqual(submitted.browser_transcript.diagnostics, {
     rendered: { status: "panel_unavailable", diagnostic: { hosts: 1, readable_roots: 0 } },
     native: { status: "transcript_incomplete", diagnostic: "caption_http_200", entry_count: 4 },
+    player: { status: "player_cache_unavailable" },
   });
+});
+
+test("late player captions are submitted to the Skill without ASR or a second native download", async () => {
+  let submitted;
+  let native = 0;
+  const worker = createWorker(async (url, options = {}) => {
+    if (new URL(url).pathname === "/active") return jsonResponse({ status: "idle" });
+    if (url.endsWith("/health")) return jsonResponse({ status: "ok" });
+    submitted = JSON.parse(options.body);
+    return jsonResponse({ type: "accepted", status: "running" });
+  }, async options => {
+    if (options.world === "ISOLATED") return [{ result: { status: "panel_unavailable", diagnostic: { hosts: 0 } } }];
+    if (!options.args[1]?.cacheOnly) {
+      native++;
+      return [{ result: { status: "transcript_incomplete", diagnostic: "caption_response_empty" } }];
+    }
+    return [{ result: { status: "ok", video_id: "test123", source: "browser:youtube-player-response",
+      entries: [{ start: 0, text: "Opening" }, { start: 95, text: "End" }] } }];
+  });
+  await worker.send({ type: "start_job" });
+  assert.equal(submitted.browser_transcript.source, "browser:youtube-player-response");
+  assert.equal(submitted.allow_asr, false);
+  assert.equal(native, 1);
 });
 
 test("stopping video A does not stop video B or replace its popup state", async () => {
@@ -204,6 +248,7 @@ test("a panel mounted after the initial snapshot is submitted instead of an ASR 
     return jsonResponse({ type: "accepted", status: "running" });
   }, async options => {
     if (options.world === "MAIN") {
+      if (options.args[1]?.cacheOnly) return [{ result: { status: "player_cache_unavailable" } }];
       native++;
       return [{ result: { status: "transcript_incomplete", diagnostic: "caption_response_empty" } }];
     }

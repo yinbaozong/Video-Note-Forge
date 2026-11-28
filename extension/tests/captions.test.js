@@ -39,7 +39,8 @@ test("empty HTTP 200 is diagnosed without expanding description or transcript", 
   let clicks = 0;
   let timers = 0;
   const player = context.document.querySelector("#movie_player");
-  context.document.querySelector = selector => selector === "#movie_player" ? player : { click: () => { clicks++; } };
+  context.document.querySelector = selector => selector === "#movie_player" ? player
+    : selector === "#movie_player.ad-showing" ? null : { click: () => { clicks++; } };
   context.fetch = async () => ({ ok: true, status: 200, text: async () => "" });
   context.setTimeout = callback => { timers++; callback(); };
   const result = await vm.runInContext('collectPageCaptions("P2zRQ3BUu30")', context);
@@ -80,4 +81,36 @@ test("duplicate transcript panels produce one ordered transcript", async () => {
   assert.equal(result.status, "ok");
   assert.equal(result.entries.length, 2);
   assert.equal(result.entries[1].start, 95);
+});
+
+test("reuses a complete player response when independent timedtext requests are empty", async () => {
+  const context = page();
+  let requests = 0;
+  context.fetch = async () => { requests++; return { ok: true, status: 200, text: async () => "" }; };
+  context.window.__videoNoteForgeCaptionsV1 = { tracks: [{ video_id: "P2zRQ3BUu30", language: "en",
+    entries: [{ start: 0, end: 2, text: "Opening" }, { start: 95, end: 100, text: "End" }] }] };
+  const result = await vm.runInContext('collectPageCaptions("P2zRQ3BUu30")', context);
+  assert.equal(result.status, "ok");
+  assert.equal(result.source, "browser:youtube-player-response");
+  assert.equal(requests, 0);
+});
+
+test("cache-only observation never downloads and rejects partial or previous-video tracks", async () => {
+  for (const track of [
+    { video_id: "previous", entries: [{ start: 0, text: "Wrong" }, { start: 95, text: "Wrong end" }] },
+    { video_id: "P2zRQ3BUu30", entries: [{ start: 0, text: "Only current line" }] },
+  ]) {
+    const context = page();
+    context.window.__videoNoteForgeCaptionsV1 = { tracks: [track] };
+    context.fetch = async () => { throw Error("cache-only must not download"); };
+    const result = await vm.runInContext('collectPageCaptions("P2zRQ3BUu30", { cacheOnly: true })', context);
+    assert.equal(result.status, "player_cache_unavailable");
+  }
+});
+
+test("ad state cannot supply captions or the advertisement duration", async () => {
+  const context = page();
+  const player = context.document.querySelector("#movie_player");
+  context.document.querySelector = selector => selector === "#movie_player.ad-showing" ? {} : player;
+  assert.equal((await vm.runInContext('collectPageCaptions("P2zRQ3BUu30")', context)).status, "ad_playing");
 });

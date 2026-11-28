@@ -37,6 +37,7 @@ interface CaptionCaptureSummary {
   incomplete_tables?: number;
   rendered?: CaptionCaptureSummary;
   native?: CaptionCaptureSummary;
+  player?: CaptionCaptureSummary;
 }
 
 export function summarizeCaptionCapture(raw: unknown, depth = 0): CaptionCaptureSummary {
@@ -65,7 +66,7 @@ export function summarizeCaptionCapture(raw: unknown, depth = 0): CaptionCapture
   }
   const branches = input.diagnostics as Record<string, unknown> | undefined;
   if (depth === 0 && branches && typeof branches === "object") {
-    for (const field of ["rendered", "native"] as const) {
+    for (const field of ["rendered", "native", "player"] as const) {
       if (branches[field]) summary[field] = summarizeCaptionCapture(branches[field], depth + 1);
     }
   }

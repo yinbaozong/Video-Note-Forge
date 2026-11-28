@@ -21,7 +21,7 @@ import { saveBrowserCookies, type BrowserCookie } from "./cookies";
 import { mapPipelineFailure } from "./errors";
 import { JobLogger, summarizeCaptionCapture } from "./job-log";
 import { requestChatJson } from "./model-client";
-import { bindTranscript, frontmatterValue, insertCoverAfterSummary, resolveInsideVault, sanitizeNoteFilename, splitFrontmatter, updateFrontmatter } from "./note-utils";
+import { bindTranscript, frontmatterValue, insertCoverAfterSummary, noteFilenameCandidates, resolveInsideVault, sanitizeNoteFilename, splitFrontmatter, updateFrontmatter } from "./note-utils";
 import { PythonScriptRunner, timeoutErrorForScript, type ScriptRunResult } from "./process-runner";
 import { planningPrompt, repairPrompt, writingPrompt } from "./prompts";
 import { writingFingerprint, validateDiagrams, WRITING_RULE_VERSION } from "./writing-policy";
@@ -51,6 +51,7 @@ export interface StartJobRequest {
   cookies?: BrowserCookie[];
   resume?: boolean;
   allow_asr?: boolean;
+  force_asr?: boolean;
   browser_transcript?: { status?: string; [key: string]: unknown };
 }
 
@@ -308,7 +309,10 @@ export class JobManager {
           "--cookies", cookie.path,
           "--deadline", String(Math.min(300, this.remainingSeconds())),
         ];
-        if (request.allow_asr) args.push("--allow-asr");
+        const asrEngine = settings.asrEngine || "cloud";
+        if (request.force_asr) args.push("--force-asr");
+        if (request.allow_asr || request.force_asr || asrEngine !== "off") args.push("--allow-asr");
+        if (asrEngine !== "off") args.push("--asr-engine", asrEngine);
         if (request.browser_transcript?.status === "ok") {
           const inputDir = resolveInsideVault(this.options.vaultBasePath, `${settings.outputFolder}/assets/${videoId(request.url)}`);
           await fs.mkdir(inputDir, { recursive: true });
@@ -316,7 +320,10 @@ export class JobManager {
           await fs.writeFile(inputPath, JSON.stringify(request.browser_transcript), "utf8");
           args.push("--browser-transcript", inputPath);
         }
-        const result = await this.runScript(settings, "extract_transcript.py", args, signal, 300_000);
+        const result = await this.runScript(settings, "extract_transcript.py", args, signal, 300_000, {
+          DEEPSEEK_API_KEY: apiKey,
+          DEEPSEEK_API_BASE: settings.apiBase,
+        });
         const pipeline = requireSuccess(result);
         material = {
           note: requiredString(pipeline.note, "RESULT_NOTE_MISSING"),
@@ -412,9 +419,16 @@ export class JobManager {
       }));
       await fs.writeFile(checkpointPath, JSON.stringify({ manifest: manifestPath, version: skillVersion, model: settings.model, style_fingerprint: styleFingerprint, writing }), "utf8");
       const safeFilename = sanitizeNoteFilename(writing.filename);
-      const isolatedFilename = `${safeFilename.replace(/\.md$/i, "")} [${videoId(request.url)}].md`;
-      finalTarget = resolveInsideVault(this.options.vaultBasePath, `${settings.outputFolder}/${isolatedFilename}`);
-      priorFinal = await readIfExists(finalTarget);
+      for (const candidate of noteFilenameCandidates(writing.filename)) {
+        const target = resolveInsideVault(this.options.vaultBasePath, `${settings.outputFolder}/${candidate}`);
+        const existing = await readIfExists(target);
+        const existingUrl = existing ? frontmatterValue(existing, "url") : "";
+        if (existingUrl && existingUrl !== request.url) continue;
+        finalTarget = target;
+        priorFinal = existing;
+        break;
+      }
+      if (!finalTarget) throw new Error("NOTE_FILENAME_CONFLICT: 同名笔记过多，无法选择可用文件名。");
       stagingNote = path.join(stagingDir, safeFilename);
       const finalBody = insertCoverAfterSummary(
         bindTranscript(writing.body, srtPath),
@@ -573,6 +587,7 @@ export class JobManager {
     args: string[],
     signal: AbortSignal,
     maximumMs: number,
+    extraEnv: Record<string, string> = {},
   ): Promise<ScriptRunResult> {
     const result = await this.runner.run(
       settings.pythonExecutable,
@@ -581,6 +596,7 @@ export class JobManager {
       {
         cwd: settings.skillDirectory,
         signal,
+        env: extraEnv,
         timeoutMs: Math.max(1_000, Math.min(maximumMs, this.remainingMs())),
         onProgress: async (progress) => {
           const stage = normalizeStage(String(progress.stage || this.state.stage));

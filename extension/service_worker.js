@@ -278,16 +278,18 @@ async function startJobUnlocked(options = {}) {
   }
   const title = cleanVideoTitle(options.title || (url === tab?.url ? tab?.title : state.video_title));
   const resume = Boolean(options.resume);
-  const allowAsr = Boolean(options.allow_asr);
+  const allowAsr = Boolean(options.allow_asr || options.force_asr);
+  const forceAsr = Boolean(options.force_asr);
   await updateState(createInitialState({
     status: "running",
     stage: "credentials",
-    message: allowAsr ? "正在同步 Cookie，随后将使用 ASR" : "正在同步当前视频平台 Cookie",
+    message: forceAsr ? "正在同步 Cookie，随后直接下载音频并使用 ASR" : allowAsr ? "正在同步 Cookie，随后将使用 ASR" : "正在同步当前视频平台 Cookie",
     progress_percent: 1,
     video_title: title,
     video_url: url,
     output_dir: "由 Obsidian 插件确定",
-    allow_asr: allowAsr
+    allow_asr: allowAsr,
+    force_asr: forceAsr
   }));
   const domain = new URL(url).hostname.endsWith("bilibili.com") ? "bilibili.com" : "youtube.com";
   const cookies = await chrome.cookies.getAll({ domain });
@@ -309,11 +311,13 @@ async function startJobUnlocked(options = {}) {
     ...createInitialState(),
     status: "running",
     stage: "credentials",
-    message: allowAsr
-      ? "已允许 ASR，正在准备下载音频并生成字幕"
-      : resume
-        ? "正在恢复上次任务，并检查可复用的字幕、截图和草稿"
-        : "正在把当前视频交给 Obsidian 插件处理",
+    message: forceAsr
+      ? "已选择无字幕 ASR，正在准备下载音频并生成字幕"
+      : allowAsr
+        ? "已允许 ASR，正在准备下载音频并生成字幕"
+        : resume
+          ? "正在恢复上次任务，并检查可复用的字幕、截图和草稿"
+          : "正在把当前视频交给 Obsidian 插件处理",
     progress_percent: resume ? 4 : 1,
     current: 0,
     total: 0,
@@ -322,12 +326,13 @@ async function startJobUnlocked(options = {}) {
     output_dir: pluginOutputDir(environment),
     request_id: requestId,
     allow_asr: allowAsr,
+    force_asr: forceAsr,
     can_retry_asr: false
   });
 
   try {
     let browserTranscript;
-    if (tab?.id && youtubeVideoId(url) && youtubeVideoId(url) === youtubeVideoId(tab.url)) {
+    if (!forceAsr && tab?.id && youtubeVideoId(url) && youtubeVideoId(url) === youtubeVideoId(tab.url)) {
       await updateState({ message: "正在读取当前 YouTube 页面的完整字幕（最多 15 秒）。" });
       try {
         const id = new URL(url).searchParams.get("v") || new URL(url).pathname.split("/")[2];
@@ -339,6 +344,9 @@ async function startJobUnlocked(options = {}) {
           readNative: async () => (await chrome.scripting.executeScript({
             target: { tabId: tab.id }, world: "MAIN", func: collectPageCaptions, args: [id],
           }))[0]?.result,
+          readPlayer: async () => (await chrome.scripting.executeScript({
+            target: { tabId: tab.id }, world: "MAIN", func: collectPageCaptions, args: [id, { cacheOnly: true }],
+          }))[0]?.result,
         });
       } catch { browserTranscript = { status: "capture_failed" }; }
     }
@@ -349,7 +357,8 @@ async function startJobUnlocked(options = {}) {
       title,
       cookies,
       resume,
-      allowAsr
+      allowAsr,
+      forceAsr
     });
     if (browserTranscript) {
       payload.browser_transcript = browserTranscript;
@@ -386,7 +395,8 @@ async function resumeJob() {
     url,
     title: state.video_title || cleanVideoTitle(tab?.title || "上次未完成的视频"),
     resume: true,
-    allow_asr: state.allow_asr === true
+    allow_asr: state.allow_asr === true,
+    force_asr: state.force_asr === true
   });
 }
 

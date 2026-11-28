@@ -35,7 +35,8 @@ test("start payload excludes Chrome-side model and vault configuration", () => {
     title: "视频标题",
     cookies: [{ name: "SID", value: "secret" }],
     resume: true,
-    allowAsr: true
+    allowAsr: true,
+    forceAsr: true
   });
   assert.deepEqual(payload, {
     type: "start_job",
@@ -44,7 +45,8 @@ test("start payload excludes Chrome-side model and vault configuration", () => {
     video_title: "视频标题",
     cookies: [{ name: "SID", value: "secret" }],
     resume: true,
-    allow_asr: true
+    allow_asr: true,
+    force_asr: true
   });
   assert.equal("model" in payload, false);
   assert.equal("vault" in payload, false);

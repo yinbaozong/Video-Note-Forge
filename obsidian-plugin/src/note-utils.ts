@@ -16,6 +16,18 @@ export function sanitizeNoteFilename(input: string): string {
   return `${safe.slice(0, 180)}.md`;
 }
 
+export function noteFilenameCandidates(proposedFilename: string): string[] {
+  const safe = sanitizeNoteFilename(proposedFilename).replace(/\.md$/i, "");
+  const stem = safe
+    .replace(/\s*\[[A-Za-z0-9_-]{8,20}\]\s*$/, "")
+    .replace(/\s*[-—]\s*\[[A-Za-z0-9_-]{8,20}\]\s*$/, "")
+    .trim();
+  if (!stem) throw new Error("文件名不能为空。");
+  return Array.from({ length: 99 }, (_, index) => (
+    index === 0 ? `${stem}.md` : `${stem} (${index + 1}).md`
+  ));
+}
+
 export function resolveInsideVault(vaultPath: string, relativePath: string): string {
   const winPath = path.win32;
   const vault = winPath.resolve(vaultPath);

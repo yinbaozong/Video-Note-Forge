@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  noteFilenameCandidates,
   resolveInsideVault,
   sanitizeNoteFilename,
   updateFrontmatter,
@@ -13,6 +14,13 @@ test("creates a safe bilingual Markdown filename", () => {
     "从零理解 Git - Understand Git.md",
   );
   assert.throws(() => sanitizeNoteFilename("English only.md"), /中文标题 - English Title/);
+});
+
+test("final note filenames never carry a video ID suffix", () => {
+  const candidates = noteFilenameCandidates("从零理解 Git - Understand Git [JMwCxz9JZyg].md");
+  assert.equal(candidates[0], "从零理解 Git - Understand Git.md");
+  assert.equal(candidates[1], "从零理解 Git - Understand Git (2).md");
+  assert.equal(candidates.some((name) => /\[[A-Za-z0-9_-]{8,20}\]/.test(name)), false);
 });
 
 test("resolves only paths inside the vault", () => {
