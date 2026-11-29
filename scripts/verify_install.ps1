@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Vault = (Join-Path $HOME 'Documents\Obsidian Vault')
+    [string]$Vault = $(if (Test-Path -LiteralPath 'E:\Obsidian Vault' -PathType Container) { 'E:\Obsidian Vault' } else { Join-Path $HOME 'Documents\Obsidian Vault' })
 )
 
 $ErrorActionPreference = 'Stop'

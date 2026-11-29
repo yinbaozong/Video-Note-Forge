@@ -4,8 +4,9 @@
 
 **当前版本：v4.3.1** · [完整示例：ScanRuler](docs/examples/scanruler.md) · [发布说明](docs/releases/v4.3.1.md)
 
-> **最近更新：2026-11-29 01:57（GMT+8）** · 源码提交 `e1998d3`、`4bfe652`
+> **最近更新：2026-11-29 23:22（GMT+8）** · v4.3.1 之后的 Vault 迁移兼容性维护
 >
+> - **Vault 迁移兼容性**：安装 / 同步 / 卸载 / 校验脚本会自动检测 Vault 实际位置（优先 `E:\Obsidian Vault`，不存在时回落到默认的 `Documents\Obsidian Vault`），升级或重装不会把插件装回旧目录。
 > - 无字幕视频接入 **DeepSeek 云端 ASR**：按静音点切分为 ≤110 秒片段、并发识别，再把纯文本回填成段级时间戳；复用 Obsidian 里已保存的 API Key，无需重新填写。
 > - Chrome 弹窗新增「**无字幕启用 ASR**」按钮：跳过字幕探测，直接下载音频识别；字幕失败后的「允许 ASR 并重试」也走同一条路径。
 > - Obsidian 插件新增「**ASR 引擎**」设置：云端 / 本地 / 关闭，默认云端；本地 `faster-whisper` 仍是可选依赖。
