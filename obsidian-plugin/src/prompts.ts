@@ -40,10 +40,55 @@ export function planningPrompt(transcript: string, contract: string, preferences
       ...preferenceLines(preferences),
       "\n笔记契约：\n",
       contract,
-      "\nSRT 字幕：\n",
+      "\n字幕（每行格式：[起始秒-结束秒] 文本）：\n",
       transcript,
     ].join("\n"),
   };
+}
+
+/** Mirror of validate_note.py: hard floor for the detailed summary, 80 chars per minute, clamped. */
+export function detailMinimum(minutes: number): number {
+  return Math.max(900, Math.min(4000, Math.floor(minutes * 80)));
+}
+
+/** Soft target that leaves headroom above the floor for long videos; rounded to hundreds. */
+export function detailTarget(minutes: number): number {
+  return Math.max(2500, Math.min(7000, Math.round(minutes * 80 / 100) * 100));
+}
+
+export function parseDurationSeconds(raw: string | null | undefined): number {
+  const parts = (raw || "").trim().split(":").map((part) => Number(part));
+  if (!parts.length || parts.length > 3 || parts.some((part) => !Number.isFinite(part))) return 0;
+  return Math.max(0, parts.reduce((total, part) => total * 60 + part, 0));
+}
+
+function detailLengthGuidance(durationSeconds: number): string[] {
+  if (!durationSeconds) return [];
+  const minutes = durationSeconds / 60;
+  return [
+    `本视频约 ${Math.round(minutes)} 分钟：“## 详细内容总结”这一章本身（不含速览、延伸解读、行动建议和术语表）至少约 ${detailMinimum(minutes)} 个中文字符，建议约 ${detailTarget(minutes)} 个。`,
+    "各章篇幅按该章字幕量分配，先完整讲完后半部分再收尾；禁止前松后紧，最后一章不得压缩成几句。不得用“作者提到……”“他还解释了……”之类复述已有内容或视频外知识凑字数。",
+  ];
+}
+
+/** Per-chapter Chinese character counts of the detailed summary, for targeted repairs. */
+export function detailChapterLengths(body: string): string {
+  const details = reSection(body, "详细内容总结");
+  if (!details) return "";
+  const chapters = [...details.matchAll(/^###\s+(.+?)\s*$/gm)];
+  return chapters.map((chapter, index) => {
+    const end = chapters[index + 1]?.index ?? details.length;
+    const count = (details.slice(chapter.index! + chapter[0].length, end).match(/[\u3400-\u9fff]/g) || []).length;
+    return `${chapter[1].trim()}：${count} 字`;
+  }).join("；");
+}
+
+function reSection(body: string, name: string): string | null {
+  const match = new RegExp(`^## ${name}(?:[：:][^\\n]*)?[ \\t]*$`, "m").exec(body);
+  if (!match) return null;
+  const rest = body.slice(match.index! + match[0].length);
+  const next = /^## /m.exec(rest);
+  return next ? rest.slice(0, next.index) : rest;
 }
 
 export function writingPrompt(
@@ -52,6 +97,7 @@ export function writingPrompt(
   manifest: FrameManifest,
   vaultFrames: Array<Record<string, unknown>>,
   preferences: WritingPreferences,
+  durationSeconds = 0,
 ): { system: string; user: string } {
   return {
     system: [
@@ -64,6 +110,7 @@ export function writingPrompt(
       "根据字幕、文章计划和真实截图清单生成可长期复习的完整笔记。",
       "面向有动手经验但不一定熟悉本领域的爱好者；陌生领域先交代必要概念，按问题、原理、条件、证据、结果与局限连贯讲解。每段解决一个问题，不写提纲式复述。",
       "约25分钟且信息丰富的视频目标5000—7000个中文字符，按信息密度浮动；主要篇幅用于主体讲解，不以重复摘要、空泛行动建议或冗长术语表凑字数。",
+      ...detailLengthGuidance(durationSeconds),
       "不漏实验对照、重要数字的单位与条件、修正后仍存在的问题、作者推测、未来设想与商业赞助。体验与作者评价不能写成普遍事实。",
       "详细内容总结必须逐一使用 article_outline 的 title 作为完全一致的 ### 标题。",
       "在对应论述附近使用清单给出的 obsidian_embed，并在图片前后写中文解释；不得使用未列出的图片。",
@@ -78,7 +125,7 @@ export function writingPrompt(
       contract,
       "\n抽帧清单：\n",
       JSON.stringify({ article_outline: manifest.article_outline, frames: vaultFrames }, null, 2),
-      "\nSRT 字幕：\n",
+      "\n字幕（每行格式：[起始秒-结束秒] 文本）：\n",
       transcript,
     ].join("\n"),
   };
@@ -92,7 +139,11 @@ export function repairPrompt(
   vaultFrames: Array<Record<string, unknown>>,
   filename: string,
   preferences: WritingPreferences,
+  transcript: string,
 ): { system: string; user: string } {
+  const chapterLengths = detailChapterLengths(body);
+  const codes = new Set(Array.isArray(errors) ? errors.map((item) => String((item as { code?: string })?.code || "")) : []);
+  const needsDepth = [...codes].some((code) => code.startsWith("DETAIL_") || code === "OUTLINE_CHAPTER_MISSING");
   return {
     system: "你只修正现有中文学习笔记的校验问题。返回严格 JSON {\"filename\":\"...\",\"topic\":\"简短中文主题\",\"body\":\"...\"}，不得输出 YAML。专业术语首次出现必须包含英文全称，术语表必须同时包含英文全称和中文语境解释。",
     user: [
@@ -100,6 +151,11 @@ export function repairPrompt(
       "只进行一次有针对性的修正，不删除原有有效知识，不重新提取素材。",
       "保持完整讲解、实验条件、证据边界与独立AI补充；图表错误只修对应Mermaid代码，禁止拿文字清单替代图。",
       "术语表保留四列“中文术语｜缩写｜English Full Name｜中文解释”，修正时不能删掉VLA、DoF、CAD等已有缩写；无通用缩写填“—”，不得编造。",
+      ...(needsDepth ? [
+        "本次必须补足详细内容总结的深度：只能依据下方字幕补充被遗漏或被压缩的具体信息（参数、步骤、失败与结果、作者取舍），优先扩写字数最少的章节，并把该章字幕对应的时间段讲完整。",
+        "严禁用“作者提到……”“他还解释了……”之类复述已有内容，或视频外知识来凑字数；原稿中这类复述句应删除并用字幕里的具体信息替换。",
+        ...(chapterLengths ? [`各章当前中文字数：${chapterLengths}。`] : []),
+      ] : []),
       ...preferenceLines(preferences),
       "\n校验错误：\n",
       JSON.stringify(errors, null, 2),
@@ -109,6 +165,8 @@ export function repairPrompt(
       JSON.stringify({ article_outline: manifest.article_outline, frames: vaultFrames }, null, 2),
       "\n当前正文：\n",
       body,
+      "\n字幕（补充内容的唯一来源，每行格式：[起始秒-结束秒] 文本）：\n",
+      transcript,
     ].join("\n"),
   };
 }

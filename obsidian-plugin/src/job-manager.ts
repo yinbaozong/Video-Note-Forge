@@ -21,18 +21,20 @@ import { saveBrowserCookies, type BrowserCookie } from "./cookies";
 import { mapPipelineFailure } from "./errors";
 import { JobLogger, summarizeCaptionCapture } from "./job-log";
 import { requestChatJson } from "./model-client";
+import { jobLimitMs as scaledJobLimit, modelTimeoutMs } from "./model-budget";
 import { bindTranscript, frontmatterValue, insertCoverAfterSummary, noteFilenameCandidates, resolveInsideVault, sanitizeNoteFilename, splitFrontmatter, updateFrontmatter } from "./note-utils";
 import { PythonScriptRunner, timeoutErrorForScript, type ScriptRunResult } from "./process-runner";
-import { planningPrompt, repairPrompt, writingPrompt } from "./prompts";
+import { parseDurationSeconds, planningPrompt, repairPrompt, writingPrompt } from "./prompts";
+import { compactTranscript } from "./transcript-compact";
 import { writingFingerprint, validateDiagrams, WRITING_RULE_VERSION } from "./writing-policy";
 import { getApiKey, type YouTubeReaderSettings } from "./settings";
 import type { PipelineResult, PipelineStage, PipelineStatus } from "./types";
 import { videoAssetId } from "./video-identity";
 
-const STANDARD_JOB_MS = 8 * 60 * 1000;
-const DETAILED_JOB_MS = 12 * 60 * 1000;
-const STANDARD_MODEL_MS = 180_000;
-const WRITING_MODEL_MS = 240_000;
+const STANDARD_JOB_MS = 12 * 60 * 1000;
+const DETAILED_JOB_MS = 18 * 60 * 1000;
+const STANDARD_MODEL_MS = 240_000;
+const WRITING_MODEL_MS = 360_000;
 const STAGE_PERCENT: Record<string, number> = {
   credentials: 4,
   materials: 12,
@@ -52,6 +54,7 @@ export interface StartJobRequest {
   resume?: boolean;
   allow_asr?: boolean;
   force_asr?: boolean;
+  approve_draft?: boolean;
   browser_transcript?: { status?: string; [key: string]: unknown };
 }
 
@@ -73,6 +76,7 @@ export interface JobState {
   code?: string;
   can_retry_asr?: boolean;
   can_resume?: boolean;
+  can_approve?: boolean;
   result_stage?: string;
   technical_message?: string;
   topic?: string;
@@ -110,6 +114,9 @@ export class JobManager {
   private stageStartedAt = 0;
   private timedOut = false;
   private jobLimitMs = STANDARD_JOB_MS;
+  private baseJobLimitMs = STANDARD_JOB_MS;
+  private hardTimeout: NodeJS.Timeout | null = null;
+  private stageModelLimitMs = STANDARD_MODEL_MS;
   private frozenSettings: YouTubeReaderSettings | null = null;
 
   constructor(private readonly options: JobManagerOptions) {
@@ -201,7 +208,8 @@ export class JobManager {
     this.controller = new AbortController();
     const settings = { ...this.options.getSettings() };
     this.frozenSettings = settings;
-    this.jobLimitMs = settings.writingStyle === "detailed" ? DETAILED_JOB_MS : STANDARD_JOB_MS;
+    this.baseJobLimitMs = settings.writingStyle === "detailed" ? DETAILED_JOB_MS : STANDARD_JOB_MS;
+    this.jobLimitMs = this.baseJobLimitMs;
     this.state = {
       type: "accepted",
       request_id: request.request_id,
@@ -266,11 +274,7 @@ export class JobManager {
 
   private async run(request: StartJobRequest): Promise<void> {
     const signal = this.controller!.signal;
-    const hardTimeout = setTimeout(() => {
-      this.timedOut = true;
-      this.controller?.abort();
-      void this.runner.stop();
-    }, this.jobLimitMs);
+    this.armHardTimeout();
     const heartbeat = setInterval(() => void this.heartbeat(), 5_000);
     let finalTarget = "";
     let priorFinal: string | null = null;
@@ -300,6 +304,7 @@ export class JobManager {
       let material = await findReusableArtifacts(this.options.vaultBasePath, settings.outputFolder, request.url);
       await logger.write({ event: "artifact_lookup", stage: "materials", reused_materials: Boolean(material), resume: Boolean(request.resume) });
       if (!material) {
+        if (request.approve_draft) throw new Error("DRAFT_MATERIALS_MISSING: 找不到可复用的字幕和截图，请改用「重新写作（复用素材）」。");
         await this.progress("materials", "正在提取元数据、字幕、SRT 和封面。", 12);
         const args = [
           request.url,
@@ -344,15 +349,20 @@ export class JobManager {
         }
       }
       const transcript = await fs.readFile(material.transcript, "utf8");
+      const modelTranscript = compactTranscript(transcript);
+      this.jobLimitMs = scaledJobLimit(this.baseJobLimitMs, modelTranscript.length);
+      this.armHardTimeout();
       if (!manifest) {
+        if (request.approve_draft) throw new Error("DRAFT_MATERIALS_MISSING: 找不到可复用的截图清单，请改用「重新写作（复用素材）」。");
         await this.progress("planning", "正在根据字幕生成文章大纲和画面证据计划。", 28);
-        const prompt = planningPrompt(transcript, contract, preferences);
+        const prompt = planningPrompt(modelTranscript, contract, preferences);
         const plan = validateArticlePlan(await requestChatJson({
           ...prompt,
           apiBase: settings.apiBase,
           apiKey,
           model: settings.model,
-          signal, timeoutMs: settings.writingStyle === "detailed" ? WRITING_MODEL_MS : STANDARD_MODEL_MS,
+          signal, timeoutMs: this.stageModelLimit(
+            settings.writingStyle === "detailed" ? WRITING_MODEL_MS : STANDARD_MODEL_MS, prompt.user.length),
           stage: "planning", logger,
         }));
         const planDir = path.join(path.dirname(material.note), "assets", videoId(request.url));
@@ -408,13 +418,59 @@ export class JobManager {
           if (cached.manifest === manifestPath && cached.version === skillVersion && cached.model === settings.model && cached.style_fingerprint === styleFingerprint) cachedWriting = cached.writing;
         } catch { /* No completed writing checkpoint yet. */ }
       }
-      const prompt = writingPrompt(transcript, contract, manifest, vaultFrames, preferences);
+      if (request.approve_draft) {
+        const drafts = (await fs.readdir(stagingDir)).filter((entry) => entry.toLowerCase().endsWith(".md"));
+        const draftPath = drafts.length ? path.join(stagingDir, drafts[0]) : "";
+        if (!draftPath || !(await pathExists(draftPath))) {
+          throw new Error("DRAFT_MISSING: 找不到可发布的正文草稿，请改用「重新写作（复用素材）」。");
+        }
+        await this.progress("validation", "你已确认通过，正在复用素材并直接发布草稿。", 95);
+        const draftName = path.basename(draftPath);
+        let approvedTarget = "";
+        for (const candidate of noteFilenameCandidates(draftName)) {
+          const target = resolveInsideVault(this.options.vaultBasePath, `${settings.outputFolder}/${candidate}`);
+          const existing = await readIfExists(target);
+          const existingUrl = existing ? frontmatterValue(existing, "url") : "";
+          if (existingUrl && existingUrl !== request.url) continue;
+          approvedTarget = target;
+          priorFinal = existing;
+          break;
+        }
+        if (!approvedTarget) throw new Error("NOTE_FILENAME_CONFLICT: 同名笔记过多，无法选择可用文件名。");
+        await fs.copyFile(draftPath, approvedTarget);
+        published = true;
+        finalTarget = approvedTarget;
+        let opened = false;
+        if (settings.autoOpenNote) {
+          try { await this.options.openNote(approvedTarget); opened = true; } catch { /* The note is still published. */ }
+        }
+        await this.setState({
+          type: "complete",
+          status: "ok",
+          stage: "complete",
+          message: "已按你的确认发布草稿（跳过自动校验）。",
+          progress_percent: 100,
+          note_path: approvedTarget,
+          screenshot_dir: manifestPath ? path.dirname(manifestPath) : String(this.state.screenshot_dir || ""),
+          screenshot_count: manifest?.frames.length || Number(this.state.screenshot_count || 0),
+          note_opened: opened,
+          can_resume: false,
+          can_approve: false,
+          approved_by_user: true,
+          topic: String(this.state.topic || ""),
+          generated_at: new Date().toISOString(),
+          resume_from: "",
+        });
+        await logger.write({ event: "job_completed", stage: "complete", approved_by_user: true });
+        return;
+      }
+      const prompt = writingPrompt(modelTranscript, contract, manifest, vaultFrames, preferences, parseDurationSeconds(frontmatterValue(draftSource, "duration")));
       const writing = validateWritingResult(cachedWriting || await requestChatJson({
         ...prompt,
         apiBase: settings.apiBase,
         apiKey,
         model: settings.model,
-        signal, timeoutMs: WRITING_MODEL_MS,
+        signal, timeoutMs: this.stageModelLimit(WRITING_MODEL_MS, prompt.user.length),
         stage: "writing", logger,
       }));
       await fs.writeFile(checkpointPath, JSON.stringify({ manifest: manifestPath, version: skillVersion, model: settings.model, style_fingerprint: styleFingerprint, writing }), "utf8");
@@ -459,13 +515,14 @@ export class JobManager {
           vaultFrames,
           safeFilename,
           preferences,
+          modelTranscript,
         );
         const repaired = validateWritingResult(await requestChatJson({
           ...repair,
           apiBase: settings.apiBase,
           apiKey,
           model: settings.model,
-          signal, timeoutMs: Math.min(WRITING_MODEL_MS, this.remainingMs()),
+          signal, timeoutMs: Math.min(this.stageModelLimit(WRITING_MODEL_MS, repair.user.length), this.remainingMs()),
           stage: "validation_repair", logger,
         }));
         const current = await fs.readFile(stagingNote, "utf8");
@@ -477,7 +534,16 @@ export class JobManager {
         await fs.writeFile(checkpointPath, JSON.stringify({ manifest: manifestPath, version: skillVersion, model: settings.model, style_fingerprint: styleFingerprint, writing: repaired }), "utf8");
         validation = await this.validate(settings, stagingNote, signal);
       }
-      requireSuccess(validation);
+      try {
+        requireSuccess(validation);
+      } catch (error) {
+        // A body that failed depth checks is not worth repairing again on resume: drop the
+        // checkpoint so "继续上次任务" rewrites the article from the (reused) materials.
+        if (needsRewrite(validation.results.at(-1)?.errors)) await fs.rm(checkpointPath, { force: true }).catch(() => undefined);
+        throw error;
+      }
+      const validationWarnings = (validation.results.at(-1)?.warnings as Array<{ code?: string; message?: string }> | undefined) || [];
+      if (validationWarnings.length) await logger.write({ event: "validation_warnings", stage: "validation", warnings: validationWarnings });
       await fs.copyFile(stagingNote, finalTarget);
       published = true;
       let noteOpened = false;
@@ -492,7 +558,7 @@ export class JobManager {
         type: "complete",
         status: "ok",
         stage: "complete",
-        message: "学习笔记已生成并通过校验。",
+        message: ["学习笔记已生成并通过校验。", ...validationWarnings.map((warning) => warning.message)].join(" "),
         progress_percent: 100,
         note_path: finalTarget,
         screenshot_dir: path.dirname(manifestPath!),
@@ -506,6 +572,7 @@ export class JobManager {
       });
       await logger.write({ event: "job_completed", stage: "complete", screenshot_count: manifest.frames.length });
     } catch (error) {
+      const draftReady = stagingNote ? await pathExists(stagingNote) : false;
       if (published && finalTarget) await restoreFile(finalTarget, priorFinal);
       if (this.state.status === "cancelled") return;
       if (this.state.code === "TASK_INTERRUPTED") return;
@@ -522,6 +589,7 @@ export class JobManager {
           result_stage: failure.stage,
           validation_errors: error.result.errors,
           draft_path: stagingNote || undefined,
+          can_approve: draftReady,
           resume_from: String(failure.stage || this.state.stage),
         });
       } else {
@@ -530,7 +598,7 @@ export class JobManager {
           ? `任务超过 ${Math.round(this.jobLimitMs / 60000)} 分钟硬时限，已停止。`
           : String((error as Error).message || error);
         const message = errorCode(rawMessage) === "MODEL_TIMEOUT"
-          ? `${rawMessage} 已保留字幕、文章规划和截图，可点击“继续写作（复用素材）”。`
+          ? `${rawMessage} ${modelTimeoutHint(String(failedStage))}`
           : rawMessage;
         await this.setState({
           type: "error",
@@ -539,6 +607,8 @@ export class JobManager {
           code: this.timedOut ? "PIPELINE_TIMEOUT" : errorCode(message),
           message,
           can_resume: true,
+          can_approve: draftReady,
+          draft_path: stagingNote || undefined,
           result_stage: failedStage,
           technical_message: message,
           resume_from: String(failedStage),
@@ -551,7 +621,8 @@ export class JobManager {
         error_message: String((error as Error).message || error),
       });
     } finally {
-      clearTimeout(hardTimeout);
+      clearTimeout(this.hardTimeout!);
+      this.hardTimeout = null;
       clearInterval(heartbeat);
       if (credentialDirectory) await fs.rm(credentialDirectory, { recursive: true, force: true }).catch(() => undefined);
     }
@@ -615,13 +686,26 @@ export class JobManager {
   private async heartbeat(): Promise<void> {
     if (this.state.status !== "running") return;
     const stageSeconds = Math.floor((Date.now() - this.stageStartedAt) / 1000);
+    const waiting = modelWaitingHint(String(this.state.stage), stageSeconds, Math.round(this.stageModelLimitMs / 1000));
     await this.setState({
       elapsed_seconds: Math.floor((Date.now() - this.startedAt) / 1000),
       stage_elapsed_seconds: stageSeconds,
-      ...(this.state.stage === "writing"
-        ? { message: `模型正在生成正文，已等待 ${stageSeconds} 秒（本阶段最长 ${Math.round(WRITING_MODEL_MS / 1000)} 秒）；字幕、规划和截图已保存。` }
-        : {}),
+      ...(waiting ? { message: waiting } : {}),
     });
+  }
+
+  private stageModelLimit(baseMs: number, promptChars: number): number {
+    this.stageModelLimitMs = modelTimeoutMs(baseMs, promptChars);
+    return this.stageModelLimitMs;
+  }
+
+  private armHardTimeout(): void {
+    if (this.hardTimeout) clearTimeout(this.hardTimeout);
+    this.hardTimeout = setTimeout(() => {
+      this.timedOut = true;
+      this.controller?.abort();
+      void this.runner.stop();
+    }, Math.max(1_000, this.jobLimitMs - (Date.now() - this.startedAt)));
   }
 
   private async progress(stage: string, message: string, percent: number): Promise<void> {
@@ -653,6 +737,19 @@ export class JobManager {
   }
 }
 
+function modelTimeoutHint(stage: string): string {
+  if (stage === "planning") return "字幕已保存，规划和截图尚未生成；可点击“继续写作（复用素材）”，复用字幕重新规划。";
+  if (stage === "validation" || stage === "validation_repair") return "字幕、规划和截图已保存，正文草稿已保留，可点击“继续写作（复用素材）”。";
+  return "字幕、文章规划和截图已保存，可点击“继续写作（复用素材）”。";
+}
+
+function modelWaitingHint(stage: string, seconds: number, limitSeconds: number): string {
+  if (stage === "planning") return `模型正在阅读字幕并规划文章与截图，已等待 ${seconds} 秒（本阶段最长 ${limitSeconds} 秒）；字幕已保存。`;
+  if (stage === "writing") return `模型正在生成正文，已等待 ${seconds} 秒（本阶段最长 ${limitSeconds} 秒）；字幕、规划和截图已保存。`;
+  if (stage === "validation") return `模型正在修正校验问题，已等待 ${seconds} 秒（本阶段最长 ${limitSeconds} 秒）；正文草稿已保留。`;
+  return "";
+}
+
 function requireSuccess(run: ScriptRunResult): PipelineResult {
   const last = run.results.at(-1);
   if (last?.status === "error") throw new PipelineFailure(last);
@@ -665,6 +762,15 @@ function requireSuccess(run: ScriptRunResult): PipelineResult {
 function isRepairableValidation(run: ScriptRunResult): boolean {
   const result = run.results.at(-1);
   return result?.status === "error" && result.code === "NOTE_VALIDATION_FAILED";
+}
+
+/** Content-depth problems cannot be fixed by re-repairing the same thin body on resume. */
+const REWRITE_VALIDATION_CODES = new Set([
+  "DETAIL_CONTENT_SHALLOW", "DETAIL_CHAPTERS_INSUFFICIENT", "DETAIL_CHAPTER_SHALLOW",
+  "OUTLINE_CHAPTER_MISSING", "REPEATED_CONTENT", "CHINESE_CONTENT_INSUFFICIENT",
+]);
+function needsRewrite(errors: unknown): boolean {
+  return Array.isArray(errors) && errors.some((item) => REWRITE_VALIDATION_CODES.has(String((item as { code?: string })?.code || "")));
 }
 
 function composeNote(source: string, body: string, updates: Record<string, string>): string {
@@ -727,6 +833,10 @@ function requiredString(value: unknown, code: string): string {
 
 function errorCode(message: string): string {
   return message.match(/^([A-Z][A-Z0-9_]+):/)?.[1] || "PIPELINE_FAILED";
+}
+
+async function pathExists(target: string): Promise<boolean> {
+  try { await fs.access(target); return true; } catch { return false; }
 }
 
 async function readIfExists(target: string): Promise<string | null> {

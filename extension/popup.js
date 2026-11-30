@@ -13,12 +13,15 @@ const resume = document.getElementById("resume");
 const retryAsr = document.getElementById("retryAsr");
 const cancel = document.getElementById("cancel");
 const openNote = document.getElementById("openNote");
+const openDraft = document.getElementById("openDraft");
+const approveDraft = document.getElementById("approveDraft");
 const copyPath = document.getElementById("copyPath");
 const copyPhotosPath = document.getElementById("copyPhotosPath");
 const copyLogPath = document.getElementById("copyLogPath");
 const retryConnection = document.getElementById("retryConnection");
-const { isConnectionError, shouldOfferAsr, shouldOfferResume } = YouTubeReaderProtocol;
+const { isConnectionError, shouldOfferAsr, shouldOfferResume, shouldOfferApproval } = YouTubeReaderProtocol;
 let currentNotePath = "";
+let currentDraftPath = "";
 let currentPhotosPath = "";
 let currentLogPath = "";
 let currentVideoUrl = "";
@@ -94,8 +97,11 @@ function render(state) {
   startAsr.hidden = running || canRetryAsr;
   startAsr.disabled = running;
   resume.hidden = !shouldOfferResume(state);
-  resume.textContent = state.resume_from === "writing" || state.code === "MODEL_TIMEOUT"
-    ? "继续写作（复用素材）"
+  const canApprove = shouldOfferApproval(state);
+  openDraft.hidden = !(state.draft_path && state.status === "error");
+  approveDraft.hidden = !canApprove;
+  resume.textContent = canApprove || state.resume_from === "writing" || state.code === "MODEL_TIMEOUT"
+    ? "重新写作（仅重跑写作，复用素材）"
     : "继续上次任务";
   retryAsr.hidden = !canRetryAsr;
   retryAsr.disabled = !state.video_url;
@@ -107,6 +113,7 @@ function render(state) {
   if (state.video_url) taskLines.push("视频位置：" + state.video_url);
   if (state.output_dir) taskLines.push("预计保存位置：" + state.output_dir);
   if (state.draft_path && state.status === "error") taskLines.push("已保留正文草稿：" + state.draft_path);
+  if (canApprove) taskLines.push("校验未通过，但草稿已保留：可先打开草稿自己检查。确认 OK 就点「我认为 OK，直接发布」；不满意点「重新写作」——字幕、截图、文章规划都已保存，不会重新获取。");
   if (state.log_path && state.status === "error") taskLines.push("诊断日志：" + state.log_path);
   if (state.allow_asr && running) taskLines.push("字幕方式：ASR 语音识别（需要下载音频）");
   if (state.caption_diagnostic?.startsWith("已读取")) taskLines.push(state.caption_diagnostic);
@@ -120,6 +127,7 @@ function render(state) {
   retryConnection.hidden = !(isConnectionError(state)
     || (state.status === "error" && /Obsidian|127\.0\.0\.1:32191/.test(state.message || "")));
   currentNotePath = state.note_path || "";
+  currentDraftPath = state.draft_path || "";
   currentPhotosPath = state.screenshot_dir || "";
   currentLogPath = state.log_path || "";
   currentVideoUrl = state.video_url || "";
@@ -190,6 +198,14 @@ retryAsr.addEventListener("click", async () => {
 });
 
 cancel.addEventListener("click", async () => render(await send({ type: "cancel_job" })));
+openDraft.addEventListener("click", async () => {
+  if (currentDraftPath) await send({ type: "open_note", note_path: currentDraftPath });
+});
+approveDraft.addEventListener("click", async () => {
+  approveDraft.disabled = true;
+  try { render(await send({ type: "approve_draft" })); }
+  finally { approveDraft.disabled = false; }
+});
 openNote.addEventListener("click", async () => {
   if (currentNotePath) await send({ type: "open_note", note_path: currentNotePath });
 });

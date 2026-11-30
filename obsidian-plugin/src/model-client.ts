@@ -123,21 +123,29 @@ export function parseJsonObject<T>(content: string): T {
   }
 }
 
+/** A slow-but-valid answer arriving just after the soft timeout must not be thrown away. */
+const LATE_GRACE_MS = 30_000;
+
 async function raceAbort<T>(promise: Promise<T>, signal: AbortSignal, timeoutMs: number): Promise<T> {
   if (signal.aborted) throw new Error("CANCELLED: 任务已停止。");
   return new Promise<T>((resolve, reject) => {
     let settled = false;
+    let softTimer: ReturnType<typeof setTimeout> | undefined;
+    let graceTimer: ReturnType<typeof setTimeout> | undefined;
     const finish = (callback: () => void) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timeout);
+      if (softTimer) clearTimeout(softTimer);
+      if (graceTimer) clearTimeout(graceTimer);
       signal.removeEventListener("abort", abort);
       callback();
     };
     const abort = () => finish(() => reject(new Error("CANCELLED: 任务已停止。")));
-    const timeout = setTimeout(() => finish(
-      () => reject(new Error(`MODEL_TIMEOUT: 模型在 ${Math.round(timeoutMs / 1000)} 秒内没有返回 HTTP 响应。`)),
-    ), timeoutMs);
+    softTimer = setTimeout(() => {
+      graceTimer = setTimeout(() => finish(
+        () => reject(new Error(`MODEL_TIMEOUT: 模型在 ${Math.round((timeoutMs + LATE_GRACE_MS) / 1000)} 秒内没有返回 HTTP 响应（含 30 秒迟到宽限）。`)),
+      ), LATE_GRACE_MS);
+    }, timeoutMs);
     signal.addEventListener("abort", abort, { once: true });
     promise.then(
       (value) => finish(() => resolve(value)),

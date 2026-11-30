@@ -464,6 +464,37 @@ return { async handle(message, tab) {
       return state;
     }
     if (message.type === "start_job") return startJob(message);
+    if (message.type === "approve_draft") {
+      const url = state.video_url;
+      if (!url) throw new Error("找不到上次任务的视频链接，请重新打开原视频页面");
+      const requestId = crypto.randomUUID();
+      await updateState({
+        ...state,
+        status: "running",
+        stage: "validation",
+        message: "已按你的确认通过，正在复用素材并发布草稿…",
+        progress_percent: 95,
+        request_id: requestId,
+        can_retry_asr: false,
+        can_approve: false
+      });
+      const payload = buildStartPayload({
+        requestId,
+        url,
+        title: state.video_title || cleanVideoTitle(currentTab?.title || "视频学习笔记"),
+        resume: true,
+        approveDraft: true
+      });
+      try {
+        const response = await pluginRequest(payload);
+        if (state.request_id !== requestId) return state;
+        await updateState(applyStatus(response));
+        startPolling();
+      } catch (error) {
+        await updateState({ status: "error", stage: "failed", message: error.message, code: error.code || "" });
+      }
+      return state;
+    }
     if (message.type === "resume_job") return resumeJob();
     if (message.type === "cancel_job") {
       await cancelJob();

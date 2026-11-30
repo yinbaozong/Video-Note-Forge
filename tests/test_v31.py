@@ -31,7 +31,7 @@ from extract_frames import (  # noqa: E402
     select_hls_segment,
     select_source,
 )
-from validate_note import validate  # noqa: E402
+from validate_note import validate, validate_with_warnings  # noqa: E402
 from video_common import Deadline  # noqa: E402
 
 
@@ -268,6 +268,33 @@ class QualityGateV31Tests(unittest.TestCase):
             codes = {item["code"] for item in validate(note, vault)}
         self.assertIn("DETAIL_CONTENT_SHALLOW", codes)
         self.assertIn("DETAIL_CHAPTERS_INSUFFICIENT", codes)
+
+    def _detail_note(self, vault: Path, chinese_chars: int) -> Path:
+        filler = "这是完整的中文内容。" * 10  # 90 chars per paragraph
+        paragraphs = max(1, chinese_chars // 90)
+        note = vault / "中文标题 - English Title.md"
+        note.write_text(
+            "---\nskill_version: 4.3.1\nquality_profile_version: 1\nduration: 00:20:00\n---\n\n"
+            "## 一句话摘要\n\n这是摘要。\n\n## 核心知识点速览\n\n- 知识点。\n\n"
+            "## 详细内容总结\n\n" + "".join(f"### 第{i}部分\n\n{filler}\n\n" for i in range(paragraphs))
+            + "## 重点难点解析\n\n重点。\n\n## 可视化总结\n\n流程。\n\n## 学习图谱\n\n学习。\n\n"
+            "## 行动建议-举一反三\n\n行动。\n\n## 专业术语表\n\n术语。\n\n## 原始字幕 Transcript\n\n字幕。\n",
+            encoding="utf-8",
+        )
+        return note
+
+    def test_detail_length_near_miss_is_released_with_warning(self) -> None:
+        # 20 minutes -> suggested 1600 chars, hard floor 1360. 1530 is in the tolerance band.
+        with tempfile.TemporaryDirectory() as raw:
+            errors, warnings = validate_with_warnings(self._detail_note(Path(raw), 1530), Path(raw))
+        self.assertNotIn("DETAIL_CONTENT_SHALLOW", {item["code"] for item in errors})
+        self.assertIn("DETAIL_CONTENT_SHORT", {item["code"] for item in warnings})
+
+    def test_detail_length_real_shortfall_still_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            errors, warnings = validate_with_warnings(self._detail_note(Path(raw), 1260), Path(raw))
+        self.assertIn("DETAIL_CONTENT_SHALLOW", {item["code"] for item in errors})
+        self.assertEqual(warnings, [])
 
 
 class ChromeObsidianContractTests(unittest.TestCase):

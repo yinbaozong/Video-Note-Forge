@@ -94,13 +94,24 @@ export function validateArticlePlan(value: unknown): ArticlePlan {
   return plan as ArticlePlan;
 }
 
+/** Repair models sometimes prepend YAML, a top-level title or a preamble to an otherwise valid note. */
+export function normalizeWritingBody(raw: string): string {
+  let body = String(raw).replace(/^\uFEFF/, "").trim();
+  body = body.replace(/^```(?:markdown|md|json)?\s*/i, "").replace(/\s*```$/, "").trim();
+  body = body.replace(/^---\r?\n[\s\S]*?\r?\n---\s*/, "").trim();
+  body = body.replace(/^# 一句话摘要[ \t]*$/m, "## 一句话摘要");
+  if (body.startsWith("## 一句话摘要")) return body;
+  const summary = /^## 一句话摘要[ \t]*$/m.exec(body);
+  return summary ? body.slice(summary.index).trim() : body;
+}
+
 export function validateWritingResult(value: unknown): WritingResult {
   if (!value || typeof value !== "object") throw new Error("NOTE_RESPONSE_INVALID: 写作结果不是 JSON 对象。");
   const result = value as Partial<WritingResult>;
   if (!String(result.filename || "").trim() || !String(result.body || "").trim() || !String(result.topic || "").trim()) {
     throw new Error("NOTE_RESPONSE_INVALID: 写作结果必须包含 filename、body 和中文主题。");
   }
-  const body = String(result.body).trim();
+  const body = normalizeWritingBody(String(result.body));
   if (!body.startsWith("## 一句话摘要")) {
     throw new Error("NOTE_RESPONSE_INVALID: 正文必须从“## 一句话摘要”开始。");
   }

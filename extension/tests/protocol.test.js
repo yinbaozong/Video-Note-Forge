@@ -9,6 +9,7 @@ const {
   normalizePluginSettings,
   shouldOfferAsr,
   shouldOfferResume,
+  shouldOfferApproval,
   statusPatch
 } = require("../protocol.js");
 
@@ -46,11 +47,36 @@ test("start payload excludes Chrome-side model and vault configuration", () => {
     cookies: [{ name: "SID", value: "secret" }],
     resume: true,
     allow_asr: true,
-    force_asr: true
+    force_asr: true,
+    approve_draft: false
   });
   assert.equal("model" in payload, false);
   assert.equal("vault" in payload, false);
   assert.equal("api_key" in payload, false);
+});
+
+test("manual approval is a lightweight resume that reuses saved materials", () => {
+  const payload = buildStartPayload({
+    requestId: "request-2",
+    url: "https://www.youtube.com/watch?v=abc",
+    title: "视频标题",
+    resume: true,
+    approveDraft: true
+  });
+  assert.equal(payload.approve_draft, true);
+  assert.equal(payload.resume, true);
+  assert.equal(payload.allow_asr, false);
+
+  const failed = createInitialState({ status: "error", draft_path: "E:/vault/.reader-drafts/abc/a.md", can_approve: true });
+  assert.equal(shouldOfferApproval(failed), true);
+  assert.equal(shouldOfferApproval({ ...failed, can_approve: false }), true);
+  assert.equal(shouldOfferApproval({ ...failed, draft_path: "" }), false);
+  assert.equal(shouldOfferApproval({ ...failed, status: "ok" }), false);
+  assert.equal(statusPatch(failed, { type: "error", can_approve: true }).can_approve, true);
+  const approved = statusPatch(failed, { type: "complete", approved_by_user: true, note_path: "E:/vault/a.md" });
+  assert.equal(approved.status, "ok");
+  assert.equal(approved.can_approve, false);
+  assert.match(approved.message, /按你的确认发布/);
 });
 
 for (const code of ["SUBTITLE_UNAVAILABLE", "SUBTITLE_DOWNLOAD_FAILED", "SUBTITLE_PARSE_FAILED"]) {

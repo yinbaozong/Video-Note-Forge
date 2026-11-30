@@ -34,6 +34,9 @@ FORBIDDEN_FINAL_SECTIONS = [
     "输出自检清单",
 ]
 
+# Fraction of the suggested detailed-summary length below which the note is actually rejected.
+DETAIL_TOLERANCE = 0.85
+
 
 def split_frontmatter(text: str) -> tuple[str, str]:
     if text.startswith("---\n"):
@@ -211,9 +214,14 @@ def load_frame_manifest(frontmatter: str, note: Path, vault: Path) -> tuple[dict
 
 
 def validate(note: Path, vault: Path) -> list[dict[str, str]]:
+    return validate_with_warnings(note, vault)[0]
+
+
+def validate_with_warnings(note: Path, vault: Path) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
     errors: list[dict[str, str]] = []
+    warnings: list[dict[str, str]] = []
     if not note.exists():
-        return [{"code": "NOTE_MISSING", "message": f"找不到笔记：{note}"}]
+        return [{"code": "NOTE_MISSING", "message": f"找不到笔记：{note}"}], []
     if not re.search(r"[\u3400-\u9fff].+ - [A-Za-z]", note.stem):
         errors.append({"code": "FILENAME_INVALID", "message": "文件名必须是中文标题 - English Title。"})
     text = note.read_text(encoding="utf-8")
@@ -287,11 +295,21 @@ def validate(note: Path, vault: Path) -> list[dict[str, str]]:
     if duration:
         chinese_detail = len(re.findall(r"[\u3400-\u9fff]", details))
         minimum_detail = max(900, min(4000, int(duration / 60 * 80)))
-        if chinese_detail < minimum_detail:
+        # Near misses (>= 85% of the suggestion) are released with a warning; only a real
+        # shortfall blocks the note. The message keeps quoting the suggested minimum so a
+        # repair aims above the floor instead of landing on it.
+        if chinese_detail < int(minimum_detail * DETAIL_TOLERANCE):
             errors.append(
                 {
                     "code": "DETAIL_CONTENT_SHALLOW",
                     "message": f"详细内容总结只有 {chinese_detail} 个中文字符，当前视频至少需要约 {minimum_detail} 个。",
+                }
+            )
+        elif chinese_detail < minimum_detail:
+            warnings.append(
+                {
+                    "code": "DETAIL_CONTENT_SHORT",
+                    "message": f"详细内容总结 {chinese_detail} 个中文字符，略低于建议的约 {minimum_detail} 个，已放行；后半部分章节可能被压缩，建议核对。",
                 }
             )
         chapters = detailed_chapters(details)
@@ -350,7 +368,7 @@ def validate(note: Path, vault: Path) -> list[dict[str, str]]:
     latin = len(re.findall(r"[A-Za-z]", prose))
     if chinese < 120 or chinese / max(1, chinese + latin) < 0.45:
         errors.append({"code": "CHINESE_CONTENT_INSUFFICIENT", "message": "正文中文内容不足或夹杂过多英文。"})
-    return errors
+    return errors, warnings
 
 
 def diagram_errors(body: str) -> list[dict[str, str]]:
@@ -378,7 +396,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.note:
         parser.error("note is required unless --version is used")
     emit_progress("validation", "正在校验文章结构、深度、中文比例、截图和 SRT 链接。", percent=92)
-    errors = validate(args.note, args.vault)
+    errors, warnings = validate_with_warnings(args.note, args.vault)
     if errors:
         emit_result("error", stage="note_validation", code="NOTE_VALIDATION_FAILED", note=str(args.note), errors=errors)
         return 2
@@ -388,6 +406,7 @@ def main(argv: list[str] | None = None) -> int:
         "ok",
         stage="note_validation",
         note=str(args.note),
+        warnings=warnings,
         removed_drafts=removed_drafts,
         cleanup_warnings=cleanup_warnings,
     )

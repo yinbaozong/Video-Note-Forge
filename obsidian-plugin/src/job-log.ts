@@ -18,7 +18,9 @@ export interface JobLogEvent {
   resume?: boolean;
   reused_materials?: boolean;
   reused_manifest?: boolean;
+  approved_by_user?: boolean;
   screenshot_count?: number;
+  warnings?: Array<{ code?: string; message?: string }>;
   caption_capture?: CaptionCaptureSummary;
 }
 

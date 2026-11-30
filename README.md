@@ -4,19 +4,17 @@
 
 **当前版本：v4.3.1** · [完整示例：ScanRuler](docs/examples/scanruler.md) · [发布说明](docs/releases/v4.3.1.md)
 
-> **最近更新：2026-11-29 23:22（GMT+8）** · v4.3.1 之后的 Vault 迁移兼容性维护
+> **最近更新：2026-12-01 01:05（GMT+8）** · `main` 分支改进，尚未发版
 >
-> - **Vault 迁移兼容性**：安装 / 同步 / 卸载 / 校验脚本会自动检测 Vault 实际位置（优先 `E:\Obsidian Vault`，不存在时回落到默认的 `Documents\Obsidian Vault`），升级或重装不会把插件装回旧目录。
-> - 无字幕视频接入 **DeepSeek 云端 ASR**：按静音点切分为 ≤110 秒片段、并发识别，再把纯文本回填成段级时间戳；复用 Obsidian 里已保存的 API Key，无需重新填写。
-> - Chrome 弹窗新增「**无字幕启用 ASR**」按钮：跳过字幕探测，直接下载音频识别；字幕失败后的「允许 ASR 并重试」也走同一条路径。
-> - Obsidian 插件新增「**ASR 引擎**」设置：云端 / 本地 / 关闭，默认云端；本地 `faster-whisper` 仍是可选依赖。
-> - 终稿文件名不再附带 `[视频ID]`；同名冲突改用 `(2)`、`(3)` 数字后缀，避免覆盖已有笔记。
-> - 修复 Windows 子进程超时分支缺少 `import os` 导致的误报，以及抽帧依赖丢失后 `yt-dlp` 不可用的环境问题。
-> - 发布 **v4.3.1** 完整阅读器包与仅 Skill 包；升级后请重新加载 Chrome 扩展和 Obsidian 插件。
+> - **失败后交给你裁决**：校验不通过且草稿已保存时，弹窗新增「在 Obsidian 打开草稿」「我认为 OK，直接发布」「重新写作（仅重跑写作，复用素材）」。直接发布采用磁盘上的草稿（含你的手改），跳过模型与校验，几秒完成；人工通过时若素材缺失会报错，不会偷偷重新规划或抽帧。
+> - **修正稿格式容错**：正文开头多出 YAML、`#` 标题、代码块或客套话时自动剥掉并截取到「## 一句话摘要」，不再因最后一脚格式跑偏把几百秒写作作废。
+> - **按视频时长给字数目标**：写作与补深度提示词按实际时长注入最低字数，深度校验增加容差；不达标时旧检查点失效，选「重新写作」会真正重写。
+> - **超时放宽 + 迟到响应**：规划 300s、写作 420s、修正 390s（各带 30 秒迟到宽限），任务硬时限 16 分钟；长字幕压缩为段级时间轴，超时按提示词字符数动态放大。此前有一小时视频的模型在 287.6 秒返回，却因 280 秒超时被丢弃。
+> - **上一批改动**：Vault 迁移后安装脚本自动检测实际位置（优先 `E:\Obsidian Vault`，不存在时回落默认目录）、DeepSeek 云端 ASR、无字幕直达 ASR 按钮、终稿文件名去除视频 ID。
 >
-> 详细边界见[发布说明](docs/releases/v4.3.1.md)和[字幕采集排查](docs/caption-capture.md)。
+> 当前 `main` 分支包含上述 2026-11-29 与 2026-12-01 改动；**公开发布的 Release 仍是 v4.3.1**。要用人工裁决与新超时，请按下方「从源码安装」步骤，或等下一个 Release。详细边界见[发布说明](docs/releases/v4.3.1.md)和[字幕采集排查](docs/caption-capture.md)。
 
-当前源码为 **v4.3.1开发预览**，展示名改为“视学工坊”；插件ID与配置不变。新增Bilibili普通投稿/分P适配及两个任务并行，真实跨平台双文章生成验收尚未完成，详见[版本说明](docs/releases/v4.3.1.md)。下方安装和使用步骤继续适用，旧名称对应同一插件。
+当前源码为 **v4.3.1 之后的新功能预览**，展示名“视学工坊”；插件 ID 与配置不变。Bilibili 普通投稿/分P适配及两个任务并行已写入代码，真实跨平台双文章生成验收尚未完成，详见[版本说明](docs/releases/v4.3.1.md)。下方安装和使用步骤对旧名称同样适用。
 
 术语表现在同时保留缩写与全称，例如：视觉语言动作模型｜**VLA**｜**Vision-Language-Action**｜结合视觉、语言与动作的模型。没有通用缩写的术语填“—”，不编造。
 
@@ -43,6 +41,18 @@ Chrome 当前视频页 → YouTube 阅读器 → Obsidian YouTube Note Reader
 
 完整阅读器无需 OpenCode 或独立桌面伴侣。Obsidian 编排既有提取流程，Skill 与插件提示词采用一致的写作要求。详细边界见 [v4 架构](docs/architecture-v4.md)。
 
+## 快速开始（新用户最短路径）
+
+1. **装依赖**：Windows 10/11、Chrome、Obsidian 1.11.4+、Python 3.10+、FFmpeg、Node.js，以及一个 OpenAI-compatible 模型 API Key。云端 ASR 与写作共用插件里这一套 API Base / API Key（Key 只存在 Obsidian SecretStorage，Chrome 不接触）；要用 DeepSeek 的 ASR，就把 Base 和 Key 配成 DeepSeek 的。
+2. **装插件和 Skill**：下载本仓库源码，或到 [Releases](https://github.com/yinbaozong/Video-Note-Forge/releases) 下载完整包；在解压目录运行 `powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Vault "你的 Vault 绝对路径"`，然后重启 Obsidian 并启用 **YouTube Note Reader**。
+3. **配 API**：Obsidian → 设置 → YouTube Note Reader → 填 API Base、Model、API Key → 点「验证 API Key」；同一页选择 ASR 引擎（默认云端）。
+4. **装浏览器扩展**：`chrome://extensions` → 开启开发者模式 → 「加载已解压的扩展程序」→ 选仓库或发布包里的 `extension` 文件夹。
+5. **生成笔记**：打开 YouTube 或 B 站视频 → 点扩展图标 → 「生成学习笔记」；无字幕时可直接点「无字幕启用 ASR」。完成后点「在 Obsidian 打开」。
+
+校验没过不必从头再来：弹窗会让你打开草稿自查、确认后直接发布，或只重跑写作（字幕、截图、规划都复用）。每一步的细节和排错见下面各节。
+
+> 想用上面「最近更新」里的新功能，请从源码安装（安装器会自动用 npm 编译插件）；已发布的 v4.3.1 包不含人工裁决与新超时。
+
 ## Windows 安装
 
 ### 1. 准备依赖
@@ -57,17 +67,19 @@ ffmpeg -version
 node --version
 ```
 
-完整发布包 `youtube-reader-chrome-obsidian-v4.3.1.zip` 含编译好的插件；普通安装不需要 npm。使用源码且缺少编译产物时，安装器会用 npm 安装并构建插件。
+完整发布包 `youtube-reader-chrome-obsidian-v4.3.1.zip` 含编译好的插件；普通安装不需要 npm。使用源码且缺少编译产物时，安装器会用 npm 安装并构建插件，因此从源码安装即可拿到 `main` 分支的最新改进；已发布的 v4.3.1 包不含这些改进。
 
 ### 2. 安装到 Vault
 
-先用 Obsidian 创建或打开目标 Vault。解压完整发布包，在解压目录运行，替换为自己的 Vault 路径：
+先用 Obsidian 创建或打开目标 Vault。解压发布包（或 `git clone` 本仓库），在目录内运行，替换为自己的 Vault 路径：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Vault "D:\Notes\MyVault"
 ```
 
-安装器安装 `requirements.txt` 中的 Python 依赖（含 yt-dlp 浏览器指纹支持），并部署插件与 Skill。默认云端 ASR 不需要本地模型，只需在插件里配置 DeepSeek API Key；需要本地 `faster-whisper` 时，在上述命令末尾追加 `-InstallAsr`。
+`-Vault` 建议始终显式指定。不指定时安装器会自动找 Vault：优先 `E:\Obsidian Vault`，不存在则回落到默认的 `Documents\Obsidian Vault`（兼容 Vault 从 C 盘迁到 E 盘的情况）。卸载与校验脚本同样支持 `-Vault`。
+
+安装器安装 `requirements.txt` 中的 Python 依赖（含 yt-dlp 浏览器指纹支持），并部署插件与 Skill。默认云端 ASR 不需要本地模型，只需在插件里配好 API Base / API Key；需要本地 `faster-whisper` 时，在上述命令末尾追加 `-InstallAsr`。
 
 重启 Obsidian，在“设置 → 第三方插件”启用 **YouTube Note Reader**。插件位于 `<Vault>\.obsidian\plugins\youtube-note-reader`，Skill 位于 `<Vault>\.obsidian\skills\youtube-transcript`。
 
@@ -83,8 +95,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Vault "D:\Notes\
 | Python | 通常为 `python`，或本机 Python 可执行文件路径 |
 | Skill 目录 | 保持当前 Vault 内的默认安装路径 |
 | 输出目录 | 默认 `YouTube video` |
+| ASR 引擎 | 云端（默认）/ 本地 / 关闭；云端用上面同一套 API Base + API Key |
 
-API Key 保存在 Obsidian SecretStorage，Chrome 不读取密钥。验证会发送最小模型请求，可能产生费用；任务使用配置的模型，不自动切换服务商。
+API Key 保存在 Obsidian SecretStorage，不写入 `data.json`，Chrome 不读取密钥。验证会发送最小模型请求，可能产生费用；任务使用配置的模型，不自动切换服务商。**云端 ASR 复用同一个 API Base 与 Key**：要识别无字幕视频，请把它们设为 DeepSeek（或服务商对应的兼容地址），否则 ASR 会失败。
 
 ### 4. 加载 Chrome 扩展
 
@@ -105,7 +118,21 @@ API Key 保存在 Obsidian SecretStorage，Chrome 不读取密钥。验证会发
 
 页面采集不会自动展开描述或文字稿，也不会自动点击播放控件；在原有15秒总预算内观察已加载的字幕面板。字幕问题的已知原因和本地修复验证范围见[字幕采集排查](docs/caption-capture.md)。
 
-模型超时或 Obsidian 中断后，使用继续入口复用已有素材。标准与通俗模式总时限为 8 分钟，详细模式为 12 分钟；网络、字幕可用性和模型响应仍可能导致失败。
+### 校验没过：把草稿交给你裁决
+
+校验不通过但草稿已保存时，弹窗会多出两个按钮，不用推倒重来：
+
+| 按钮 | 行为 |
+| --- | --- |
+| 在 Obsidian 打开草稿 | 打开 `.reader-drafts/<视频ID>/` 里的正文，可直接查看和修改 |
+| 我认为 OK，直接发布 | 把磁盘上的草稿（含你的手改）复制成终稿，跳过模型与校验，几秒完成 |
+| 重新写作（仅重跑写作，复用素材） | 只重跑写作 + 校验；字幕、SRT、截图、文章规划全部复用，不重新下载 |
+
+旧失败任务只要还留有 `draft_path`，重载插件和扩展后也会出现这些按钮。人工通过时如素材或截图清单缺失，会明确报错而不会偷偷重新规划或抽帧。
+
+### 超时与复用
+
+模型超时或 Obsidian 中断后，用「继续上次任务 / 重新写作」入口复用已有素材。长视频超时按提示词长度动态放宽：写作 420 秒起、规划 300 秒起、修正 390 秒起，各带 30 秒迟到响应宽限；任务硬时限 16 分钟。网络、字幕可用性和模型响应仍可能导致失败。
 
 ```text
 <Vault>/YouTube video/
@@ -119,7 +146,7 @@ API Key 保存在 Obsidian SecretStorage，Chrome 不读取密钥。验证会发
 
 ## 更新与排错
 
-升级后重新运行安装器，重启 Obsidian，并在 Chrome 扩展页重新加载阅读器。验证安装：
+升级后重新运行安装器（带 `-Vault` 或让它自动检测），重启 Obsidian，并在 `chrome://extensions` 重新加载阅读器。升级只替换插件与 Skill，不会动 Vault 里的笔记、字幕和截图；插件不会因 Vault 换盘而装回旧目录。验证安装：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\verify_install.ps1 -Vault "D:\Notes\MyVault"

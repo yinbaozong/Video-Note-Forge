@@ -69,7 +69,7 @@
     return `${extensionId}@${version}`;
   }
 
-  function buildStartPayload({ requestId, url, title, cookies, resume = false, allowAsr = false, forceAsr = false }) {
+  function buildStartPayload({ requestId, url, title, cookies, resume = false, allowAsr = false, forceAsr = false, approveDraft = false }) {
     return {
       type: "start_job",
       request_id: requestId,
@@ -78,7 +78,8 @@
       cookies,
       resume: Boolean(resume),
       allow_asr: Boolean(allowAsr),
-      force_asr: Boolean(forceAsr)
+      force_asr: Boolean(forceAsr),
+      approve_draft: Boolean(approveDraft)
     };
   }
 
@@ -103,6 +104,10 @@
     );
   }
 
+  function shouldOfferApproval(state) {
+    return Boolean(state && state.status === "error" && state.draft_path);
+  }
+
   function statusPatch(current, message) {
     const patch = {
       status: message.status || current.status,
@@ -118,6 +123,7 @@
     if (message.allow_asr !== undefined) patch.allow_asr = Boolean(message.allow_asr);
     if (message.force_asr !== undefined) patch.force_asr = Boolean(message.force_asr);
     if (message.can_resume !== undefined) patch.can_resume = Boolean(message.can_resume);
+    if (message.can_approve !== undefined) patch.can_approve = Boolean(message.can_approve);
     for (const key of ["video_title", "video_url", "output_dir", "draft_path", "caption_diagnostic", "writing_style", "topic", "resume_from", "log_path"]) {
       if (message[key] !== undefined) patch[key] = message[key] || "";
     }
@@ -140,7 +146,9 @@
       patch.auto_opened = Boolean(message.note_opened);
       patch.can_retry_asr = false;
       patch.can_resume = false;
+      patch.can_approve = false;
       patch.code = "";
+      if (message.approved_by_user === true) patch.message = "已按你的确认发布草稿（跳过自动校验）。";
     } else if (message.type === "error") {
       patch.status = "error";
       patch.current = message.current || 0;
@@ -170,6 +178,7 @@
   }
 
   return {
+    shouldOfferApproval,
     ASR_RETRYABLE_CODES,
     CONNECTION_ERROR_CODE,
     CONNECTION_ERROR_MESSAGE,
