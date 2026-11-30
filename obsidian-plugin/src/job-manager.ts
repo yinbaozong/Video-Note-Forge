@@ -165,6 +165,14 @@ export class JobManager {
       await this.options.openNote(note);
       return { type: "opened", request_id: String(payload.request_id || ""), note_path: note };
     }
+    if (type === "open_draft") {
+      const draftPath = String(payload.draft_path || this.state.draft_path || "");
+      if (!draftPath) throw new Error("DRAFT_MISSING: 当前没有可打开的草稿。");
+      const reviewPath = await this.exposeDraftForReview(draftPath);
+      try { await this.options.openNote(reviewPath); }
+      catch (error) { throw new Error(`DRAFT_OPEN_FAILED: 待审副本已放到 ${reviewPath}，但 Obsidian 打开失败：${(error as Error).message}`); }
+      return { type: "opened", request_id: String(payload.request_id || ""), note_path: reviewPath, draft_path: draftPath };
+    }
     if (type === "open_settings") {
       this.options.openSettings();
       return { type: "settings_opened", request_id: String(payload.request_id || "") };
@@ -419,8 +427,15 @@ export class JobManager {
         } catch { /* No completed writing checkpoint yet. */ }
       }
       if (request.approve_draft) {
+        const shownDraft = String(this.state.draft_path || "");
         const drafts = (await fs.readdir(stagingDir)).filter((entry) => entry.toLowerCase().endsWith(".md"));
-        const draftPath = drafts.length ? path.join(stagingDir, drafts[0]) : "";
+        const candidates = await Promise.all(drafts.map(async (entry) => {
+          const full = path.join(stagingDir, entry);
+          return { full, mtime: (await fs.stat(full)).mtimeMs };
+        }));
+        candidates.sort((a, b) => b.mtime - a.mtime);
+        const shownIsCurrent = shownDraft && candidates.some((item) => path.resolve(item.full) === path.resolve(shownDraft));
+        const draftPath = shownIsCurrent ? shownDraft : (candidates[0]?.full || "");
         if (!draftPath || !(await pathExists(draftPath))) {
           throw new Error("DRAFT_MISSING: 找不到可发布的正文草稿，请改用「重新写作（复用素材）」。");
         }
@@ -437,9 +452,12 @@ export class JobManager {
           break;
         }
         if (!approvedTarget) throw new Error("NOTE_FILENAME_CONFLICT: 同名笔记过多，无法选择可用文件名。");
-        await fs.copyFile(draftPath, approvedTarget);
+        const reviewPath = draftReviewPath(draftPath);
+        const source = await pathExists(reviewPath) ? reviewPath : draftPath;
+        await fs.copyFile(source, approvedTarget);
         published = true;
         finalTarget = approvedTarget;
+        if (source === reviewPath) await fs.unlink(reviewPath).catch(() => { /* Review copy cleanup is best effort. */ });
         let opened = false;
         if (settings.autoOpenNote) {
           try { await this.options.openNote(approvedTarget); opened = true; } catch { /* The note is still published. */ }
@@ -708,6 +726,21 @@ export class JobManager {
     }, Math.max(1_000, this.jobLimitMs - (Date.now() - this.startedAt)));
   }
 
+  private async exposeDraftForReview(draftPath: string): Promise<string> {
+    const normalizedVault = this.options.vaultBasePath.replace(/[\\/]+$/, "").replace(/[\\/]+/g, "/");
+    const normalizedDraft = draftPath.replace(/[\\/]+/g, "/");
+    if (!normalizedDraft.startsWith(`${normalizedVault}/`)) throw new Error("PATH_OUTSIDE_VAULT: 草稿路径不在当前 Vault 内。");
+    if (!(await pathExists(draftPath))) throw new Error("DRAFT_MISSING: 草稿文件不存在，请改用「重新写作（复用素材）」。");
+    const reviewPath = draftReviewPath(draftPath);
+    const stale = !(await pathExists(reviewPath))
+      || (await fs.stat(draftPath)).mtimeMs > (await fs.stat(reviewPath)).mtimeMs + 1000;
+    if (stale) {
+      await fs.mkdir(path.dirname(reviewPath), { recursive: true });
+      await fs.copyFile(draftPath, reviewPath);
+    }
+    return reviewPath;
+  }
+
   private async progress(stage: string, message: string, percent: number): Promise<void> {
     if (this.state.status !== "running") return;
     const normalizedStage = normalizeStage(stage);
@@ -833,6 +866,11 @@ function requiredString(value: unknown, code: string): string {
 
 function errorCode(message: string): string {
   return message.match(/^([A-Z][A-Z0-9_]+):/)?.[1] || "PIPELINE_FAILED";
+}
+
+function draftReviewPath(draftPath: string): string {
+  const stagingDir = path.dirname(draftPath);
+  return path.join(path.dirname(stagingDir), "_review", path.basename(stagingDir), path.basename(draftPath));
 }
 
 async function pathExists(target: string): Promise<boolean> {

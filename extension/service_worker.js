@@ -478,10 +478,17 @@ return { async handle(message, tab) {
         can_retry_asr: false,
         can_approve: false
       });
+      const domain = new URL(url).hostname.endsWith("bilibili.com") ? "bilibili.com" : "youtube.com";
+      const cookies = await chrome.cookies.getAll({ domain });
+      if (!cookies.length) {
+        await updateState({ status: "error", stage: "failed", message: `没有读取到 ${domain} Cookie，请先登录对应平台` });
+        return state;
+      }
       const payload = buildStartPayload({
         requestId,
         url,
         title: state.video_title || cleanVideoTitle(currentTab?.title || "视频学习笔记"),
+        cookies,
         resume: true,
         approveDraft: true
       });
@@ -516,6 +523,13 @@ return { async handle(message, tab) {
     }
     if (message.type === "open_obsidian_settings") {
       return pluginRequest({ type: "open_settings", request_id: crypto.randomUUID() });
+    }
+    if (message.type === "open_draft") {
+      const draftPath = message.draft_path || state.draft_path;
+      if (!draftPath) throw new Error("DRAFT_MISSING: 当前没有可打开的草稿。");
+      const response = await pluginRequest({ type: "open_draft", request_id: crypto.randomUUID(), draft_path: draftPath });
+      await updateState({ review_path: response.note_path || "" });
+      return state;
     }
     if (message.type === "open_note") {
       return pluginRequest({

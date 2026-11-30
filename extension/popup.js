@@ -81,6 +81,16 @@ function send(message) {
   return chrome.runtime.sendMessage(message);
 }
 
+async function act(message) {
+  const response = await send(message);
+  if (response && response.type === "error") {
+    statusNode.textContent = response.message || "操作失败";
+    indicator.className = "error";
+    throw new Error(response.message || "操作失败");
+  }
+  return response;
+}
+
 function render(state) {
   const running = state.status === "running" || state.status === "queued";
   const canRetryAsr = shouldOfferAsr(state);
@@ -199,7 +209,11 @@ retryAsr.addEventListener("click", async () => {
 
 cancel.addEventListener("click", async () => render(await send({ type: "cancel_job" })));
 openDraft.addEventListener("click", async () => {
-  if (currentDraftPath) await send({ type: "open_note", note_path: currentDraftPath });
+  if (!currentDraftPath) return;
+  openDraft.disabled = true;
+  try { await act({ type: "open_draft", draft_path: currentDraftPath }); }
+  catch { /* The error is already shown in the status line. */ }
+  finally { openDraft.disabled = false; }
 });
 approveDraft.addEventListener("click", async () => {
   approveDraft.disabled = true;
@@ -207,7 +221,7 @@ approveDraft.addEventListener("click", async () => {
   finally { approveDraft.disabled = false; }
 });
 openNote.addEventListener("click", async () => {
-  if (currentNotePath) await send({ type: "open_note", note_path: currentNotePath });
+  if (currentNotePath) await act({ type: "open_note", note_path: currentNotePath }).catch(() => {});
 });
 copyPath.addEventListener("click", async () => {
   if (!currentNotePath) return;

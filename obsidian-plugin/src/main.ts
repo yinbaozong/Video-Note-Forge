@@ -138,7 +138,11 @@ export default class YouTubeNoteReaderPlugin extends Plugin {
       throw new Error("PATH_OUTSIDE_VAULT: 笔记路径不在当前 Vault 内。");
     }
     const relative = normalizedTarget.slice(normalizedBase.length + 1);
-    const file = this.app.vault.getAbstractFileByPath(relative);
+    let file = this.app.vault.getAbstractFileByPath(relative);
+    for (let waited = 0; !(file instanceof TFile) && waited < 3000; waited += 100) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      file = this.app.vault.getAbstractFileByPath(relative);
+    }
     if (!(file instanceof TFile)) throw new Error(`NOTE_MISSING: Obsidian 找不到笔记 ${relative}`);
     await this.app.workspace.getLeaf(false).openFile(file);
   }
